@@ -1,10 +1,12 @@
-# Helvilette - Declarative Continuous Delivery for Ansible Playbooks.
+# Helvilette Othela — Declarative Continuous Delivery for Ansible Playbooks
 
-> **Status: under overhaul.** Per [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent is being rebuilt to run on its own: it pulls the playbook repository, checks first, applies when allowed, and keeps its own records, with no control plane required. That work comes first. Othela (the control plane) stays in the tree but is frozen. Rolling updates and other multi-node deployment strategies will be coordinated by Othela later, once a real team needs them. The Architecture, Bootstrap and Getting Started sections below still describe the design from before ADR-0008. See [BACKLOG.md](BACKLOG.md) for the roadmap.
+> **Repository name:** This repository is **Helvilette Othela** (short name: **Othela**). The short name distinguishes this repository from other Helvilette projects.
 
-Helvilette is a declarative GitOps continuous delivery tool for Ansible that uses **your** Ansible Playbooks to manage desired state on a fleet of nodes. It is designed to be a lightweight and flexible alternative to deploying Ansible configurations via GitOps pull-based model at scale, or at edge.
+> **Status: under overhaul.** Per [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent is being rebuilt to run on its own: it pulls the playbook repository, checks first, applies when allowed, and keeps its own records, with no control plane required. That work comes first. The Othela control plane (`cmd/othela`) stays in the tree but is frozen. Rolling updates and other multi-node deployment strategies will be coordinated by the control plane later, once a real team needs them. The Architecture, Bootstrap and Getting Started sections below still describe the design from before ADR-0008. See [BACKLOG.md](BACKLOG.md) for the roadmap.
 
-## Why Helvilette?
+Helvilette Othela (short: **Othela**) is a declarative GitOps continuous delivery tool for Ansible that uses **your** Ansible Playbooks to manage desired state on a fleet of nodes. It is designed to be a lightweight and flexible alternative to deploying Ansible configurations via GitOps pull-based model at scale, or at edge.
+
+## Why Othela?
 
 The current cloud-native era has created an invisible divide:
 
@@ -30,29 +32,29 @@ Server maybe configured???
 
 Each step is "glue work". Nobody enjoys it, nobody excels at it, and critically, nobody should be exposing SSH port 22 just to run a playbook. The push-based model forces a fundamental security anti-pattern: all SSH root keys concentrated on a single laptop or CI server. Laptop stolen? Entire infrastructure compromised. Engineer quits? Infrastructure knowledge walks out the door.
 
-**Helvilette eliminates the push-based delivery pipeline entirely:**
+**Othela eliminates the push-based delivery pipeline entirely:**
 
 ```text
 Playbook ready
     │
     ├─► Push to Git repo
     ▼
-Othela notifies and sets Job specs
+Control plane notifies and sets Job specs
     │
     ▼
 Agent polls → Agent clones → Agent runs ansible-playbook → Agent reports back
 ```
 
-> *"Use SSH for Ansible to install Helvilette once. Then never need SSH for Ansible again."*
+> *"Use SSH for Ansible to install Othela once. Then never need SSH for Ansible again."*
 
 ### Architecture:
 
-Helvilette maps 1:1 to Kubernetes architecture, transposed to the OS/systemd layer:
+Othela maps 1:1 to Kubernetes architecture, transposed to the OS/systemd layer:
 
-| Kubernetes Concept | Helvilette Equivalent | Role |
+| Kubernetes Concept | Othela Equivalent | Role |
 |---|---|---|
-| `kube-apiserver` | **Othela** (Control Plane) | Receives declarations, dispatches jobs to agents |
-| `kubelet` | **Helvilette Agent** | Sits on each node, pulls + executes + reports |
+| `kube-apiserver` | **Othela control plane** (`cmd/othela`) | Receives declarations, dispatches jobs to agents |
+| `kubelet` | **Othela Agent** (`cmd/agent`) | Sits on each node, pulls + executes + reports |
 | OCI Image | **Ansible Playbook Repo** | Artifact containing execution logic |
 | Container Registry | **Git Server** | Artifact storage |
 | `Dockerfile` | **`playbook.yml` + `roles/`** | Defines "what needs to be done" |
@@ -64,7 +66,7 @@ Helvilette maps 1:1 to Kubernetes architecture, transposed to the OS/systemd lay
 
 ### The Bootstrap Elegance
 
-Ansible installs Helvilette (the last SSH session). Helvilette delivers all future Ansible playbooks. The chicken lays the egg-making machine, then retires.
+Ansible installs Othela (the last SSH session). Othela delivers all future Ansible playbooks. The chicken lays the egg-making machine, then retires.
 
 ```text
 Last SSH session ever:
@@ -72,7 +74,7 @@ Last SSH session ever:
 │  ansible-playbook install-helvilette.yml │
 │                                          │
 │  → Installs agent on N servers           │
-│  → Agent registers with Othela           │
+│  → Agent registers with control plane    │
 │  → systemd enable + start                │
 │                                          │
 │  Done. Close port 22. Forever.           │
@@ -81,7 +83,7 @@ Last SSH session ever:
 
 ### The Immune System Layer
 
-Helvilette operates at the OS/systemd layer — beneath Kubernetes, beneath container runtimes, beneath everything:
+Othela operates at the OS/systemd layer — beneath Kubernetes, beneath container runtimes, beneath everything:
 
 ```text
 Layer 4:  ┌─ Kubernetes ───────────────────────────┐
@@ -94,13 +96,13 @@ Layer 2:  ├─ systemd ──────────────────�
           │  etcd.service, kube-apiserver.service  │
 Layer 1:  ├─ OS (Linux) ───────────────────────────┤
           │                                        │
-          │  🐈‍⬛ Helvilette Agent lives here.       │
+          │  🐈‍⬛ Othela Agent lives here.           │
           │  It is a systemd service.              │
           │  It can see EVERYTHING above.          │
           └────────────────────────────────────────┘
 ```
 
-This gives Helvilette a unique capability: **managing the managers**. It can rolling-update `kubelet`, restart `kube-apiserver`, and heal what K8s cannot heal — because K8s cannot perform surgery on its own brain.
+This gives Othela a unique capability: **managing the managers**. It can rolling-update `kubelet`, restart `kube-apiserver`, and heal what K8s cannot heal — because K8s cannot perform surgery on its own brain.
 
 ### Key Features
 
@@ -109,26 +111,26 @@ This gives Helvilette a unique capability: **managing the managers**. It can rol
 - **Lightweight agent architecture** — Single Go binary (~20MB RAM), runs on Raspberry Pi (ARM64). Suitable for edge computing and IoT devices.
 - **K8s-familiar configuration** — `helvilette.yml` uses `apiVersion`, `kind`, `metadata`, `spec`, `nodeSelector`, and probe conventions you already know.
 - **Label-based node targeting** — Route jobs to the right nodes using `nodeSelector` labels, just like Kubernetes pod scheduling.
-- **Zero vendor lock-in** — Remove Helvilette and you still have working Ansible playbooks + Git repos. No proprietary DSL.
+- **Zero vendor lock-in** — Remove Othela and you still have working Ansible playbooks + Git repos. No proprietary DSL.
 - **AI-ready** — `helvilette.yml` uses K8s + Ansible conventions massively represented in LLM training data; any AI can generate valid configs immediately.
 - **Structured reporting** — Agents capture Ansible JSON output and report execution results back to the control plane.
 
-### How Does Helvilette Compare to Existing Tools?
+### How Does Othela Compare to Existing Tools?
 
-| Tool | Relationship to Helvilette |
+| Tool | Relationship to Othela |
 |---|---|
-| **Puppet** | Same pull-based architecture. But Puppet requires a proprietary DSL, Hiera, Facter, and PuppetDB. Helvilette uses YAML + Ansible — zero new learning. |
+| **Puppet** | Same pull-based architecture. But Puppet requires a proprietary DSL, Hiera, Facter, and PuppetDB. Othela uses YAML + Ansible — zero new learning. |
 | **Ansible AWX / Semaphore UI** | Still push-based. SSH keys moved from laptop to AWX server — attack surface relocated, not eliminated. No continuous reconciliation. |
-| **GitHub / GitLab Runner** | CI runner asks "where should this code run?". Helvilette asks "what should this server look like?". Imperative vs. convergent. |
-| **Kubernetes** | K8s manages containers. Helvilette manages systemd services. K8s cannot self-heal its own control plane. Helvilette can do that for k8s, on a daily basic. |
-| **SaltStack** | Replaces Ansible entirely with its own language. Helvilette preserves your existing Ansible investment. |
+| **GitHub / GitLab Runner** | CI runner asks "where should this code run?". Othela asks "what should this server look like?". Imperative vs. convergent. |
+| **Kubernetes** | K8s manages containers. Othela manages systemd services. K8s cannot self-heal its own control plane. Othela can do that for k8s, on a daily basis. |
+| **SaltStack** | Replaces Ansible entirely with its own language. Othela preserves your existing Ansible investment. |
 
 ## Getting Started
 
 ### Prerequisites
 
 - **Go** 1.25+ ([download](https://go.dev/dl/))
-- **Ansible** installed on every machine that will run the Helvilette Agent
+- **Ansible** installed on every machine that will run the Othela Agent
 - **Git** installed on agent machines (for playbook cloning)
 - **Docker** (optional, for running the E2E test suite or the ephemeral lab)
 
@@ -136,8 +138,8 @@ This gives Helvilette a unique capability: **managing the managers**. It can rol
 
 ```bash
 # Clone the repository
-git clone https://github.com/AlexanderSlokov/Helvilette.git
-cd Helvilette
+git clone https://github.com/AlexanderSlokov/helvilette-othela.git
+cd helvilette-othela
 
 # Build both binaries
 make build
@@ -149,7 +151,7 @@ ls bin/
 
 ### Declarative Configuration: `helvilette.yml`
 
-Helvilette uses a declarative manifest (placed inside your Ansible playbook repository) that "looks like" Kubernetes API conventions and keeps the semantic meaning & behavior as close as possible to K8s's declarative model.
+Othela uses a declarative manifest (placed inside your Ansible playbook repository) that "looks like" Kubernetes API conventions and keeps the semantic meaning & behavior as close as possible to K8s's declarative model.
 
 For example:
 
@@ -238,7 +240,7 @@ labels:
 Keys are matched exactly as written above. Unrecognised keys are rejected at startup rather
 than ignored, so a typo surfaces as an error instead of an agent silently running on defaults.
 `othelaURL`, `OTHELA_URL` and `--othela-url` were removed by
-[ADR-0008](docs/informations/ADRs/ADR-0008.md): the agent no longer talks to Othela, and a config
+[ADR-0008](docs/informations/ADRs/ADR-0008.md): the agent no longer talks to the control plane, and a config
 that still sets them is rejected. `repoURL` is required; without it the agent refuses to start and
 says how to set it. An invalid `pollInterval` is an error from every source, naming the source.
 
@@ -301,12 +303,12 @@ nothing yet; the `ansible-pull`-style fallback to `<hostname>.yml` is the next s
 
 We will open two terminals in WSL to simulate the Server and the Agent.
 
-#### Terminal 1: Othela (Control Plane)
+#### Terminal 1: Othela control plane
 
 Start the server listening on port 8080:
 
 ```bash
-cd /mnt/e/Helvilette
+cd /mnt/e/helvilette-othela
 /usr/local/go/bin/go run ./cmd/othela \
   --port=8080 \
   --fleet-repo=https://git.example.com/org/fleet.git \
@@ -316,7 +318,7 @@ cd /mnt/e/Helvilette
   --log-level=info
 ```
 
-Othela does not read playbooks from a directory you mount. It clones the fleet
+The Othela control plane does not read playbooks from a directory you mount. It clones the fleet
 repository itself and re-reads it on a timer:
 
 | Flag | Meaning | Default |
@@ -327,7 +329,7 @@ repository itself and re-reads it on a timer:
 | `--state-dir` | Writable state: SQLite database and the fleet cache | `/var/lib/helvilette/othela` |
 | `--log-level` | `debug`, `info`, `warn`, `error` | `info` |
 
-The checkout lives at `<state-dir>/fleet` and belongs to Othela: it is hard-reset
+The checkout lives at `<state-dir>/fleet` and belongs to the control plane: it is hard-reset
 on every sync, so nothing you edit there survives. Each sync logs the commit it
 resolved to; at `info` a line appears only when that commit moves.
 
@@ -341,7 +343,7 @@ prints every path it examined and why it skipped each one. See
 
 The default `--state-dir` needs root, which is right for a systemd-managed install
 but not for a development run, so the example above points it at a local path.
-Without write access Othela logs a warning and falls back to in-memory storage,
+Without write access the control plane logs a warning and falls back to in-memory storage,
 losing state on restart.
 
 `--data-dir` and `--playbook-dir` are both removed; passing either exits with a
@@ -349,9 +351,9 @@ message naming the replacement. See
 [ADR-0003](docs/informations/ADRs/ADR-0003.md) and
 [ADR-0005](docs/informations/ADRs/ADR-0005.md).
 
-#### Terminal 2: Helvilette Agent
+#### Terminal 2: Othela Agent
 
-Start the agent. It pulls its repository every 5 seconds and does not need Othela. `make
+Start the agent. It pulls its repository every 5 seconds and does not need the control plane. `make
 run-agent` keeps its state in `.agent-workspace/`, because the default under `/var/lib` needs root.
 
 ```bash
@@ -366,11 +368,11 @@ REPO_URL=https://git.example.com/org/playbooks.git AGENT_LABELS=role=edge-proxy 
 
 ### Method B: Automated E2E Testing with Ginkgo and Testcontainers (Recommended)
 
-Helvilette uses a BDD testing framework ([Ginkgo](https://onsi.github.io/ginkgo/)) combined with [Testcontainers-Go](https://golang.testcontainers.org/) to run end-to-end (E2E) tests.  
+Othela uses a BDD testing framework ([Ginkgo](https://onsi.github.io/ginkgo/)) combined with [Testcontainers-Go](https://golang.testcontainers.org/) to run end-to-end (E2E) tests.  
 
 When you run the E2E suite, it will:
 1. Automatically build a lightweight `git-daemon` container serving test playbooks over `git://`.
-2. Build the `othela` (Control Plane) and `agent` container images directly from the local Dockerfiles.
+2. Build the `othela` (control plane) and `agent` container images directly from the local Dockerfiles.
 3. Assert the state and outputs of the GitOps reconciliation loop programmatically.
 4. Clean up all containers and networks automatically.
 
@@ -395,7 +397,7 @@ complete in about a second; the E2E suite needs a running stack and takes minute
 make test        # Unit tests: ./cmd/... and ./pkg/... . No Docker required.
 make fmt-check   # Verify gofmt without rewriting files. Same check CI runs.
 make e2e         # End-to-end suite. Brings the stack up itself; needs Docker.
-make images      # Build the distributable Othela and Agent images.
+make images      # Build the distributable control plane and Agent images.
 ```
 
 `make test` covers `./cmd/...` and `./pkg/...` rather than `./...`, because `./...` pulls in
@@ -409,31 +411,31 @@ disagree. See [ADR-0007](docs/informations/ADRs/ADR-0007.md).
 
 | Service | What it is |
 | --- | --- |
-| `git-server` | `git daemon` serving three repositories committed into the image at build time: `fleet` (the manifests Othela reads), `nginx-collection` and `baseline` (the playbooks agents run) |
+| `git-server` | `git daemon` serving three repositories committed into the image at build time: `fleet` (the manifests the control plane reads), `nginx-collection` and `baseline` (the playbooks agents run) |
 | `othela` | Ubuntu 24.04 with systemd as PID 1, running `helvilette-othela.service` |
 | `node-1` | Agent node labelled `role=edge-proxy` |
 
 The stack runs one agent node. A second node (`node-2`, `role=baseline`) was scaled down on
-purpose to save resources until Othela coordinates several nodes again, so the `baseline`
+purpose to save resources until the control plane coordinates several nodes again, so the `baseline`
 repository is served but no node runs it. To bring it back, re-add the service and list it in
 `agentNodes` in `tests/e2e/compose_test.go`.
 
 The nodes run systemd rather than a foreground process, because managing systemd units is
-what Helvilette does. A container that cannot run `systemctl` cannot exercise it.
+what Othela does. A container that cannot run `systemctl` cannot exercise it.
 
 ```bash
 make up                  # Build and start; blocks until every service is healthy
-make journal             # Follow Helvilette's units on the control plane
+make journal             # Follow Othela's units on the control plane
 make journal NODE=node-1 # ... or on an agent
 make down                # Stop and remove, including volumes
 ```
 
 Per-unit output lives in each node's journal, not in its container log, so `make logs` shows
-the systemd boot transcript while `make journal` shows Helvilette.
+the systemd boot transcript while `make journal` shows Othela.
 
-### Finding Helvilette on a Running Machine
+### Finding Othela on a Running Machine
 
-Under systemd, Helvilette writes to journald as **native journal fields** rather than as a JSON
+Under systemd, Othela writes to journald as **native journal fields** rather than as a JSON
 line inside one message. So every value it logs is something you can query:
 
 ```bash
@@ -449,7 +451,7 @@ collector every field without a parse stage. Nothing has to be told a log file p
 Alloy and Netdata read journald the moment they are installed. See
 [ADR-0007](docs/informations/ADRs/ADR-0007.md).
 
-Run outside systemd — from a terminal, or under a plain container runtime — Helvilette prints
+Run outside systemd — from a terminal, or under a plain container runtime — Othela prints
 JSON to stdout instead, and `HELVILETTE_DEV=1` switches that to human-readable console output.
 The choice is automatic, by whether systemd owns the process's stderr; there is no flag.
 
@@ -479,7 +481,7 @@ CONTRIBUTING.md).
 
 ### In Scope
 
-Helvilette is intended to provide a pull-based delivery platform for Ansible. As such, the project will implement or has implemented:
+Helvilette Othela is intended to provide a pull-based delivery platform for Ansible. As such, the project will implement or has implemented:
 
 * Desired-state reconciliation loop at the OS/systemd level
 * Pull-based GitOps model without inbound SSH access
@@ -487,7 +489,7 @@ Helvilette is intended to provide a pull-based delivery platform for Ansible. As
 
 ### Out of Scope
 
-Helvilette will be used in a cloud native environment or non cloud-native environments with other tools. Regardless, the following specific functionality will therefore not be incorporated:
+Othela will be used in a cloud native environment or non cloud-native environments with other tools. Regardless, the following specific functionality will therefore not be incorporated:
 
 * Container orchestration (like Kubernetes or Docker Swarm)
 * General-purpose CI/CD pipelines (like GitHub Actions or GitLab CI)
@@ -506,7 +508,7 @@ Helvilette will be used in a cloud native environment or non cloud-native enviro
 ## Resources
 
 * Roadmap: [BACKLOG.md](BACKLOG.md)
-* Current direction: [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent stands alone; Othela is optional and frozen
+* Current direction: [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent stands alone; the Othela control plane is optional and frozen
 * Design doctrine: [Software Design Doctrine Follow the Soviet's Weapons](docs/references/Software%20Design%20Doctrine%20Follow%20the%20Soviet's%20Weapons.md)
 * Architecture decisions: [docs/informations/ADRs/](docs/informations/ADRs/)
 

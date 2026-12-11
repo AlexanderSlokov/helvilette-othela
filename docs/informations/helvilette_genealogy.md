@@ -1,6 +1,6 @@
-# 🐈‍⬛ Phả Hệ của Helvilette — Genealogy of a Hybrid
+# 🐈‍⬛ Phả Hệ của Helvilette Othela (Othela) — Genealogy of a Hybrid
 
-Helvilette là đứa con lai của ít nhất **10 phần mềm / hệ sinh thái OSS vĩ đại**, trải dài từ tầng kiến trúc vĩ mô (architecture) xuống từng dòng code cụ thể (implementation). Dưới đây là bản phân tích DNA đầy đủ.
+Helvilette Othela (gọi tắt là **Othela**, để phân biệt với các project Helvilette khác) là đứa con lai của ít nhất **10 phần mềm / hệ sinh thái OSS vĩ đại**, trải dài từ tầng kiến trúc vĩ mô (architecture) xuống từng dòng code cụ thể (implementation). Dưới đây là bản phân tích DNA đầy đủ.
 
 ---
 
@@ -8,7 +8,7 @@ Helvilette là đứa con lai của ít nhất **10 phần mềm / hệ sinh th�
 
 ```mermaid
 mindmap
-  root((Helvilette))
+  root((Helvilette Othela))
     Architecture
       Kubernetes
       Puppet
@@ -37,20 +37,20 @@ mindmap
 
 ## 1. 🏛️ Kubernetes — Cha ruột (Architecture DNA: ~60%)
 
-Kubernetes là ảnh hưởng **chi phối nhất**. Helvilette không chỉ "lấy cảm hứng" mà gần như **transpose toàn bộ kiến trúc K8s xuống tầng OS/systemd**.
+Kubernetes là ảnh hưởng **chi phối nhất**. Othela không chỉ "lấy cảm hứng" mà gần như **transpose toàn bộ kiến trúc K8s xuống tầng OS/systemd**.
 
 ### 1.1 Control Plane ↔ Worker Pattern
 
-| Kubernetes | Helvilette | Evidence |
+| Kubernetes | Othela | Evidence |
 |---|---|---|
-| `kube-apiserver` | **Othela** ([server.go](file:///home/stella/workspace/naughtian-helvilette/cmd/othela/server.go)) | REST API server, dispatches work to nodes |
-| `kubelet` | **Agent** ([main.go](file:///home/stella/workspace/naughtian-helvilette/cmd/agent/main.go)) | Polling loop, pulls work, executes, reports |
-| Pod scheduling | `handleSync()` ([server.go#L238](file:///home/stella/workspace/naughtian-helvilette/cmd/othela/server.go#L238)) | Label matching → dispatch job |
-| kubelet registration | `RegisterNode()` ([main.go#L181](file:///home/stella/workspace/naughtian-helvilette/cmd/agent/main.go#L181)) | Agent phải `POST /nodes/register` trước khi nhận work |
+| `kube-apiserver` | **Othela control plane** ([server.go](file:///home/stella/workspace/helvilette-othela/cmd/othela/server.go)) | REST API server, dispatches work to nodes |
+| `kubelet` | **Agent** ([main.go](file:///home/stella/workspace/helvilette-othela/cmd/agent/main.go)) | Polling loop, pulls work, executes, reports |
+| Pod scheduling | `handleSync()` ([server.go#L238](file:///home/stella/workspace/helvilette-othela/cmd/othela/server.go#L238)) | Label matching → dispatch job |
+| kubelet registration | `RegisterNode()` ([main.go#L181](file:///home/stella/workspace/helvilette-othela/cmd/agent/main.go#L181)) | Agent phải `POST /nodes/register` trước khi nhận work |
 
 ### 1.2 API Conventions & Resource Model
 
-Helvilette clone gần như **1:1** bộ API conventions của K8s:
+Othela clone gần như **1:1** bộ API conventions của K8s:
 
 ```yaml
 # helvilette.yml — nhìn giống K8s manifest đến mức uncanny
@@ -65,7 +65,7 @@ spec:                      # ← K8s spec
     - nodeSelector: {}     # ← K8s nodeSelector (identical)
 ```
 
-Source: [manifest/types.go](file:///home/stella/workspace/naughtian-helvilette/pkg/manifest/types.go) — Struct fields map trực tiếp: `APIVersion`, `Kind`, `Metadata`, `Spec`, `NodeSelector`.
+Source: [manifest/types.go](file:///home/stella/workspace/helvilette-othela/pkg/manifest/types.go) — Struct fields map trực tiếp: `APIVersion`, `Kind`, `Metadata`, `Spec`, `NodeSelector`.
 
 ### 1.3 Health Probes
 
@@ -75,7 +75,7 @@ s.router.HandleFunc("/healthz", s.handleHealthz)  // ← liveness probe
 s.router.HandleFunc("/readyz", s.handleReadyz)     // ← readiness probe
 ```
 
-Thậm chí cả concept `readiness = false` khi shutdown ([server.go#L358](file:///home/stella/workspace/naughtian-helvilette/cmd/othela/server.go#L358)) cũng là pattern của `kube-apiserver`.
+Thậm chí cả concept `readiness = false` khi shutdown ([server.go#L358](file:///home/stella/workspace/helvilette-othela/cmd/othela/server.go#L358)) cũng là pattern của `kube-apiserver`.
 
 ### 1.4 Configuration Priority Chain
 
@@ -83,7 +83,7 @@ Thậm chí cả concept `readiness = false` khi shutdown ([server.go#L358](file
 CLI Flags > YAML Config > ENV Vars > Defaults
 ```
 
-Đây chính xác là kubelet configuration priority. Xem [LoadConfig()](file:///home/stella/workspace/naughtian-helvilette/cmd/agent/main.go#L60-L159).
+Đây chính xác là kubelet configuration priority. Xem [LoadConfig()](file:///home/stella/workspace/helvilette-othela/cmd/agent/main.go#L60-L159).
 
 ### 1.5 Planned K8s Patterns (from DESIGN_PROPOSAL)
 
@@ -98,34 +98,34 @@ Còn **nhiều K8s pattern nữa** đang nằm trong roadmap:
 - `Rolling Update Strategy` → Sequential node updates
 - `Annotations` → `helvilette.naughtian.org/last-applied`, `helvilette.naughtian.org/rollback-to`
 
-> **Verdict:** Kubernetes là bố ruột. Helvilette kế thừa từ API surface, architecture, configuration model, đến health check conventions, và thậm chí cả tên gọi concept (`nodeSelector`, `livenessProbe`, `nodeGroup`).
+> **Verdict:** Kubernetes là bố ruột. Othela kế thừa từ API surface, architecture, configuration model, đến health check conventions, và thậm chí cả tên gọi concept (`nodeSelector`, `livenessProbe`, `nodeGroup`).
 
 ---
 
 ## 2. 🤖 Puppet — Mẹ ruột (Architecture DNA: ~15%)
 
-Puppet là tool pull-based configuration management lâu đời nhất. Helvilette thừa kế **mô hình agent pull-based** từ Puppet:
+Puppet là tool pull-based configuration management lâu đời nhất. Othela thừa kế **mô hình agent pull-based** từ Puppet:
 
-| Puppet | Helvilette |
+| Puppet | Othela |
 |---|---|
-| Puppet Agent polls Puppet Server | Agent polls Othela |
+| Puppet Agent polls Puppet Server | Agent polls Othela control plane |
 | Catalog (desired state) | Job + helvilette.yml |
 | Convergence loop | Reconciliation loop |
 | `puppet agent -t` | Agent polling cycle |
 | Facter (node facts) | Agent labels |
 | Certificate-based auth (planned) | mTLS / API key (planned) |
 
-**Nhưng Helvilette "nổi loạn"**: từ chối DSL riêng (Puppet DSL), từ chối Hiera, từ chối PuppetDB. Thay vào đó dùng YAML + Ansible — tức là giữ lại kiến trúc pull nhưng đổi sang ngôn ngữ phổ thông.
+**Nhưng Othela "nổi loạn"**: từ chối DSL riêng (Puppet DSL), từ chối Hiera, từ chối PuppetDB. Thay vào đó dùng YAML + Ansible — tức là giữ lại kiến trúc pull nhưng đổi sang ngôn ngữ phổ thông.
 
-> **Verdict:** Puppet là mẹ ruột. Kiến trúc agent-based, pull-based, desired-state convergence là DNA gốc. Nhưng Helvilette đã bỏ mọi thứ phức tạp (DSL, Hiera, Facter) để "sinh ra nhẹ nhàng hơn".
+> **Verdict:** Puppet là mẹ ruột. Kiến trúc agent-based, pull-based, desired-state convergence là DNA gốc. Nhưng Othela đã bỏ mọi thứ phức tạp (DSL, Hiera, Facter) để "sinh ra nhẹ nhàng hơn".
 
 ---
 
 ## 3. 🔄 ArgoCD / Flux — Bố nuôi GitOps (Delivery DNA: ~10%)
 
-ArgoCD và Flux định nghĩa mô hình **GitOps** mà Helvilette áp dụng:
+ArgoCD và Flux định nghĩa mô hình **GitOps** mà Othela áp dụng:
 
-| ArgoCD / Flux | Helvilette |
+| ArgoCD / Flux | Othela |
 |---|---|
 | Git repo = single source of truth | Git repo chứa playbooks + `helvilette.yml` |
 | Continuous sync loop | Agent polling + reconciliation |
@@ -133,27 +133,27 @@ ArgoCD và Flux định nghĩa mô hình **GitOps** mà Helvilette áp dụng:
 | Auto-sync on git push | Webhook triggers (planned) |
 | Application manifest | `helvilette.yml` |
 
-**Khác biệt then chốt**: ArgoCD/Flux hoạt động *bên trong* K8s cluster. Helvilette hoạt động *bên ngoài* — ở tầng OS, nơi K8s không thể chạm tới.
+**Khác biệt then chốt**: ArgoCD/Flux hoạt động *bên trong* K8s cluster. Othela hoạt động *bên ngoài* — ở tầng OS, nơi K8s không thể chạm tới.
 
-> **Verdict:** ArgoCD/Flux là bố nuôi. Helvilette học được triết lý "Git là truth, reconcile liên tục" nhưng mang nó ra khỏi K8s cluster, xuống tầng bare-metal.
+> **Verdict:** ArgoCD/Flux là bố nuôi. Othela học được triết lý "Git là truth, reconcile liên tục" nhưng mang nó ra khỏi K8s cluster, xuống tầng bare-metal.
 
 ---
 
 ## 4. ⚙️ Ansible — Bà ngoại (Execution DNA: ~5%)
 
-Ansible **không phải là ảnh hưởng thiết kế** mà là **execution engine** bên dưới. Helvilette không thay thế Ansible — nó **delivery** Ansible:
+Ansible **không phải là ảnh hưởng thiết kế** mà là **execution engine** bên dưới. Othela không thay thế Ansible — nó **delivery** Ansible:
 
 ```go
-// agent/main.go — Ansible là "container runtime" của Helvilette
+// agent/main.go — Ansible là "container runtime" của Othela
 cmd := exec.Command("ansible-playbook", "-i", "localhost,", "-c", "local", playbookFile)
 cmd.Env = append(os.Environ(), "ANSIBLE_STDOUT_CALLBACK=json")
 ```
 
-Source: [ExecutePlaybook()](file:///home/stella/workspace/naughtian-helvilette/cmd/agent/main.go#L276-L380)
+Source: [ExecutePlaybook()](file:///home/stella/workspace/helvilette-othela/cmd/agent/main.go#L276-L380)
 
-Tương tự cách K8s dùng `containerd` để chạy container, Helvilette dùng `ansible-playbook` để chạy configuration. Ansible là **container runtime** của Helvilette.
+Tương tự cách K8s dùng `containerd` để chạy container, Othela dùng `ansible-playbook` để chạy configuration. Ansible là **container runtime** của Othela.
 
-| K8s analogy | Helvilette reality |
+| K8s analogy | Othela reality |
 |---|---|
 | `containerd` / `CRI-O` | `ansible-playbook` binary |
 | OCI image | Ansible playbook repo |
@@ -168,7 +168,7 @@ Tương tự cách K8s dùng `containerd` để chạy container, Helvilette dù
 
 `helvilette.yml` chính là **Helm chart cho bare metal**:
 
-| Helm | Helvilette |
+| Helm | Othela |
 |---|---|
 | `Chart.yaml` (metadata) | `metadata:` section |
 | `values.yaml` (user config) | `spec.nodeGroups[].ansible.extra_vars` |
@@ -176,7 +176,7 @@ Tương tự cách K8s dùng `containerd` để chạy container, Helvilette dù
 | Release per namespace | nodeGroup per label set |
 | `helm install --set key=val` | Agent `--labels="role=edge-proxy"` |
 
-Source: [AnsibleConfig.ExtraVars](file:///home/stella/workspace/naughtian-helvilette/pkg/manifest/types.go#L30-L33) maps directly to Helm values concept.
+Source: [AnsibleConfig.ExtraVars](file:///home/stella/workspace/helvilette-othela/pkg/manifest/types.go#L30-L33) maps directly to Helm values concept.
 
 > **Verdict:** Helm là cô ruột — ảnh hưởng rõ nét ở cách `helvilette.yml` cấu trúc config, nhưng scope nhỏ hơn K8s.
 
@@ -194,7 +194,7 @@ var rootCmd = &cobra.Command{
 
 **Cùng framework với**: `kubectl`, `helm`, `docker`, `hugo`, `etcd`, `istioctl`, `terraform`.
 
-Helvilette dùng Cobra cho cả Othela ([cmd/othela/cmd/](file:///home/stella/workspace/naughtian-helvilette/cmd/othela/cmd)) và Agent ([main.go#L507](file:///home/stella/workspace/naughtian-helvilette/cmd/agent/main.go#L507)), chính xác theo pattern của K8s components.
+Othela dùng Cobra cho cả control plane ([cmd/othela/cmd/](file:///home/stella/workspace/helvilette-othela/cmd/othela/cmd)) và Agent ([main.go#L507](file:///home/stella/workspace/helvilette-othela/cmd/agent/main.go#L507)), chính xác theo pattern của K8s components.
 
 ### 6.2 Gorilla Mux — Bà nội HTTP
 
@@ -203,7 +203,7 @@ s.router = mux.NewRouter()
 s.router.HandleFunc("/api/v1/sync/{node_id}", s.handleSync).Methods("GET")
 ```
 
-Source: [server.go#L174-L183](file:///home/stella/workspace/naughtian-helvilette/cmd/othela/server.go#L174-L183). Gorilla Mux là HTTP router kinh điển của Go ecosystem.
+Source: [server.go#L174-L183](file:///home/stella/workspace/helvilette-othela/cmd/othela/server.go#L174-L183). Gorilla Mux là HTTP router kinh điển của Go ecosystem.
 
 ### 6.3 go-git — Cậu ruột Git
 
@@ -213,7 +213,7 @@ import "github.com/go-git/go-git/v5"
 
 Pure Go implementation của Git. Agent dùng `go-git` để clone/pull repo mà không cần shell out ra `git` binary — giống cách ArgoCD dùng go-git.
 
-Source: [pkg/git/clone.go](file:///home/stella/workspace/naughtian-helvilette/pkg/git/clone.go)
+Source: [pkg/git/clone.go](file:///home/stella/workspace/helvilette-othela/pkg/git/clone.go)
 
 ### 6.4 Zerolog (rs/zerolog) — Chú ruột Logging
 
@@ -230,9 +230,9 @@ Structured JSON logging, zero allocation. Ảnh hưởng từ triết lý observ
 import "github.com/coreos/go-systemd/v22/dbus"
 ```
 
-Library từ CoreOS (cùng nhà với etcd, rkt). Helvilette dùng nó để **subscribe systemd unit state changes qua D-Bus** — đây là kênh real-time để theo dõi services.
+Library từ CoreOS (cùng nhà với etcd, rkt). Othela dùng nó để **subscribe systemd unit state changes qua D-Bus** — đây là kênh real-time để theo dõi services.
 
-Source: [pkg/systemd/watcher.go](file:///home/stella/workspace/naughtian-helvilette/pkg/systemd/watcher.go) — `SubscribeUnitsCustom()` là D-Bus subscription pattern.
+Source: [pkg/systemd/watcher.go](file:///home/stella/workspace/helvilette-othela/pkg/systemd/watcher.go) — `SubscribeUnitsCustom()` là D-Bus subscription pattern.
 
 ---
 
@@ -247,7 +247,7 @@ import (
 )
 ```
 
-**Ginkgo** là BDD testing framework mà **chính Kubernetes dùng cho E2E tests**. Việc Helvilette chọn Ginkgo không phải ngẫu nhiên — nó là continuation của K8s DNA.
+**Ginkgo** là BDD testing framework mà **chính Kubernetes dùng cho E2E tests**. Việc Othela chọn Ginkgo không phải ngẫu nhiên — nó là continuation của K8s DNA.
 
 ### 7.2 Testcontainers-Go
 
@@ -257,14 +257,14 @@ Spin up Docker containers programmatically trong tests. Ảnh hưởng từ Java
 
 ## 8. 🐳 Docker Compose + Gitea — Anh em họ Infra
 
-- **Docker Compose**: Ephemeral lab (1 Othela + N Agents + git-server). Xem [docker-compose.e2e.yaml](file:///home/stella/workspace/naughtian-helvilette/docker-compose.e2e.yaml).
+- **Docker Compose**: Ephemeral lab (1 control plane + N Agents + git-server). Xem [e2e.compose.yml](file:///home/stella/workspace/helvilette-othela/e2e.compose.yml).
 - **Gitea**: Lightweight self-hosted Git server, dùng trong E2E tests làm "container registry" cho playbooks.
 
 ---
 
 ## 9. 🏗️ systemd — Nền tảng gốc (Target Layer)
 
-Helvilette không "dùng" systemd như dependency — nó **target** systemd. systemd là "operating system" mà Helvilette quản lý, giống cách K8s quản lý containers.
+Othela không "dùng" systemd như dependency — nó **target** systemd. systemd là "operating system" mà Othela quản lý, giống cách K8s quản lý containers.
 
 ```go
 // systemd/types.go — Map 1:1 systemd state machine
@@ -274,7 +274,7 @@ SubStateRunning     = "running"
 LoadStateLoaded     = "loaded"
 ```
 
-Planned: `livenessProbe` / `readinessProbe` cho systemd services — một concept **chưa từng tồn tại** trước Helvilette. Puppet không có. SaltStack không có. Chỉ K8s có, nhưng chỉ cho containers.
+Planned: `livenessProbe` / `readinessProbe` cho systemd services — một concept **chưa từng tồn tại** trước Othela. Puppet không có. SaltStack không có. Chỉ K8s có, nhưng chỉ cho containers.
 
 ---
 
@@ -309,7 +309,7 @@ Planned: `livenessProbe` / `readinessProbe` cho systemd services — một conce
           └────────┬───────┘
                    │
           ┌────────┴────────┐
-          │   HELVILETTE    │
+          │HELVILETTE OTHELA│
           │   🐈‍⬛           │
           └────────┬────────┘
                    │
@@ -335,6 +335,6 @@ Planned: `livenessProbe` / `readinessProbe` cho systemd services — một conce
 | **Go ecosystem** | ~5% | Cobra, Gorilla Mux, go-git, zerolog, go-systemd, Ginkgo |
 | **CNCF** | ~2% | License, governance, community standards |
 
-> **Kết luận**: Helvilette là con lai của **Kubernetes** (cha ruột, chi phối architecture) và **Puppet** (mẹ ruột, chi phối delivery model), được nuôi dưỡng bởi **ArgoCD/Flux** (bố nuôi GitOps), chạy trên lưng **Ansible** (bà ngoại execution), với ngoại hình giống **Helm** (cô ruột config), và vũ khí từ **Go ecosystem** (họ hàng bên nội).
+> **Kết luận**: Helvilette Othela (Othela) là con lai của **Kubernetes** (cha ruột, chi phối architecture) và **Puppet** (mẹ ruột, chi phối delivery model), được nuôi dưỡng bởi **ArgoCD/Flux** (bố nuôi GitOps), chạy trên lưng **Ansible** (bà ngoại execution), với ngoại hình giống **Helm** (cô ruột config), và vũ khí từ **Go ecosystem** (họ hàng bên nội).
 >
-> Điều thú vị là: không có phần mềm nào trước đây **kết hợp tất cả các yếu tố này** ở tầng OS/systemd. K8s làm ở tầng container. Puppet làm ở tầng OS nhưng bằng DSL riêng. ArgoCD làm GitOps nhưng chỉ trong K8s. Helvilette lấy **điểm mạnh nhất** của từng "cha mẹ" và sinh ra ở một niche mà không ai chiếm: **GitOps pull-based Ansible delivery cho bare-metal/VM/edge**.
+> Điều thú vị là: không có phần mềm nào trước đây **kết hợp tất cả các yếu tố này** ở tầng OS/systemd. K8s làm ở tầng container. Puppet làm ở tầng OS nhưng bằng DSL riêng. ArgoCD làm GitOps nhưng chỉ trong K8s. Othela lấy **điểm mạnh nhất** của từng "cha mẹ" và sinh ra ở một niche mà không ai chiếm: **GitOps pull-based Ansible delivery cho bare-metal/VM/edge**.

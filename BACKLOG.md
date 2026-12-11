@@ -1,16 +1,16 @@
-# Helvilette: Backlog & Roadmap
+# Helvilette Othela: Backlog & Roadmap
 
-Roadmap and backlog for maintainers and AI agents working on Helvilette.
+Roadmap and backlog for maintainers and AI agents working on **Helvilette Othela** (short name: **Othela**, to distinguish this repository from other Helvilette projects).
 
 ## Status: under overhaul
 
-Helvilette is being rebuilt around a standalone agent, per
+Othela is being rebuilt around a standalone agent, per
 [ADR-0008](docs/informations/ADRs/ADR-0008.md).
 
 - The agent comes first. It must pull, check, apply and record on its own, with
-  no Othela.
-- Othela stays in the tree, but its development is frozen until Phase 3.
-  Rolling updates and other multi-node deployment strategies will be Othela's
+  no control plane.
+- The Othela control plane (`cmd/othela`) stays in the tree, but its development is frozen until Phase 3.
+  Rolling updates and other multi-node deployment strategies will be the control plane's
   job.
 - Sources: the [design doctrine](docs/references/Software%20Design%20Doctrine%20Follow%20the%20Soviet's%20Weapons.md)
   and the [roadmap](docs/references/Helvilette_revedict.md).
@@ -34,13 +34,13 @@ of re-reading the history. Update this section at the end of every session.
   Kubernetes selectively (topology no, file format and state logic yes).
 - #43 items 1, 2 and 6 done; ADR-0009 written and `v1alpha2` implemented.
   The agent pulls `repoURL` itself, reads the root `helvilette.yml`, runs
-  matching playbooks in order, and never talks to Othela.
+  matching playbooks in order, and never talks to the control plane.
 - `pkg/git` now clones again when the requested URL differs from the
   checkout's.
 - Comments and operator messages rewritten after the owner's review: no
   ADR, issue or BACKLOG references; reasons stated in place. Rule recorded
   in AGENTS.md. Old code still to sweep: see "Open technical debt".
-- Verified by hand on the e2e stack, with Othela stopped: first run applied
+- Verified by hand on the e2e stack, with the control plane stopped: first run applied
   nginx; a pushed commit ran about 2 s later; `kill -9` mid-run was detected
   after systemd's restart and the commit ran again to Success.
 - Branches stack, each pushed, none merged, no PR by the owner's choice:
@@ -61,7 +61,7 @@ moving on.
    The record says which mode ran. Today `auto` applies directly, in
    `ansibleRunner.args`, `cmd/agent/executor.go`.
 3. Small fixes seen in the manual run:
-   - `pkg/git` logs "fleet cache cloned", wording from when only Othela used
+   - `pkg/git` logs "fleet cache cloned", wording from when only the control plane used
      it. Say "repository cloned".
    - A re-run after an interruption overwrites `last_run_summary.json`, so
      the `Failed (Interrupted)` record survives only in the journal. Keep it,
@@ -74,7 +74,7 @@ moving on.
    `allowedSigners` to `configSettings`.
 6. Pinned Ansible and the compatibility matrix (#43 item 5). Needs a short
    design talk with the owner first: venv, tarball or image.
-7. Mark Othela as frozen in `cmd/othela` help text and package docs.
+7. Mark the Othela control plane as frozen in `cmd/othela` help text and package docs.
 
 ### Waiting on the owner
 
@@ -85,13 +85,13 @@ moving on.
 
 ---
 
-## Phase 0: Separate the agent from Othela
+## Phase 0: Separate the agent from the control plane
 
 Exit: the agent runs one full cycle on its own (pull git, check, apply, write
-the record), with Othela stopped.
+the record), with the control plane stopped.
 
 - [x] ADR-0008 "The agent stands alone; Othela is optional and frozen".
-- [ ] Mark Othela as frozen in its package docs and in `cmd/othela/main.go`
+- [ ] Mark the control plane as frozen in its package docs and in `cmd/othela/main.go`
       help text. No new features land there until Phase 3.
 - [ ] Fix the Law 0 violations in issue #43:
   - [x] Remove `RegisterNode`, `Poll` and `SendReport` from the agent's run
@@ -114,7 +114,7 @@ the record), with Othela stopped.
 - [x] ADR for the manifest schema after `spec.repo` loses its role:
       ADR-0009, `v1alpha2`. (ADR-0008 D3)
 - [x] Implement `v1alpha2` in `pkg/manifest` alongside `v1alpha1`, which
-      Othela keeps reading. `ParseRepoManifest`, `DecodeRepoManifest`,
+      the control plane keeps reading. `ParseRepoManifest`, `DecodeRepoManifest`,
       `ValidateRepoManifest`, `SelectPlaybooks`. `spec.playbooks` list, `apply` defaulting to
       `plan`, paths confined to the repository, `probes` rejected as not yet
       supported, removed fields rejected with a pointer to what replaced them.
@@ -123,7 +123,7 @@ the record), with Othela stopped.
       repository. Done for `nginx-collection`; `baseline` has no node since
       `node-2` was scaled down. (ADR-0009)
 - [x] Rewrite `tests/e2e/gitops_test.go` for the standalone agent, including
-      a spec that runs a commit with Othela stopped. The remaining Othela
+      a spec that runs a commit with the control plane stopped. The remaining control plane
       specs are grouped under "Othela, frozen".
 
 ### Scout ansible-pull
@@ -139,7 +139,7 @@ what it does.
 - [ ] Break it on purpose: network loss mid-run, power cut, broken playbook,
       two overlapping runs. Record how it reacts and what trace it leaves.
 - [ ] Write the comparison table: feature, `ansible-pull` has it or not, how
-      Helvilette handles it. Mark each row reuse, wrap or write.
+      Othela handles it. Mark each row reuse, wrap or write.
 - [ ] Decide whether the agent calls `ansible-pull` as its engine or only
       follows its design. (ADR-0008 D2 open question)
 
@@ -185,9 +185,9 @@ playbook, applies only when allowed, records everything, runs alone.
 ### Safeguards
 
 - [ ] Marker line on every file the agent manages, following the
-      `ansible_managed` convention: managed by Helvilette, which playbook, halt
+      `ansible_managed` convention: managed by Helvilette Othela, which playbook, halt
       before editing by hand.
-- [ ] Login banner: this machine's state is held by Helvilette, how many files
+- [ ] Login banner: this machine's state is held by Helvilette Othela, how many files
       and services, last run, halt state.
 - [ ] Record `shell` and `command` tasks as "effect cannot be known", and never
       hide them. (was 3.8 `?`)
@@ -217,7 +217,7 @@ D7)
 
 ### Commands on the node
 
-Admin commands, all local, all readable with Othela absent. No `apply`: the
+Admin commands, all local, all readable with the control plane absent. No `apply`: the
 rescue tool is `ansible-playbook`.
 
 - [ ] `status`: last run, commit, result, halt state, interrupted run if any.
@@ -261,7 +261,7 @@ rescue tool is `ansible-playbook`.
 - [ ] Pinned Ansible shipped with it. Operators can bring their own if it meets
       the pinned version. (ADR-0008 D6, issue #43)
 - [ ] Publish an Ansible compatibility matrix: the lowest and highest
-      major.minor versions Helvilette is tested with. CI runs the suite against
+      major.minor versions Othela is tested with. CI runs the suite against
       each end. (ADR-0008 D6)
 - [ ] Production systemd unit for the agent. (was 3.5)
 - [ ] Install with one line in cloud-init, or bake with Packer.
@@ -304,7 +304,7 @@ The test suite is the permanent mud test. Each row is a required behaviour.
 ## Phase 2: Public beta
 
 Goal: an operator who does not know the author installs, uses and fixes
-Helvilette alone.
+Othela alone.
 
 - [ ] Reference cards: every key in `helvilette.yml` with syntax, default and
       context, like NGINX directive docs.
@@ -323,21 +323,21 @@ Helvilette alone.
       markers. (was 4.8)
 
 Exit: at least one operator at another company, who does not know the author,
-finds Helvilette, installs it, and files an issue from their own environment.
+finds Othela, installs it, and files an issue from their own environment.
 
 ---
 
-## Phase 3: Othela (frozen until a real team needs it)
+## Phase 3: Othela control plane (frozen until a real team needs it)
 
-Invariant: Othela only reads the records agents write, and only writes to git.
-The agent has no "Othela mode". Remove Othela and every agent keeps running.
+Invariant: the control plane only reads the records agents write, and only writes to git.
+The agent has no "control plane mode". Remove the control plane and every agent keeps running.
 
 Planned capabilities:
 
 - [ ] Fleet map: which nodes drifted, which are halted, why, since when.
       (was 3.6 DriftDetected, 3.8 fleet summary, 3.12 `fleet`, 5.1)
 - [ ] Ordered multi-node work through push-mode `ansible-playbook` with
-      `serial`, `delegate_to`, `run_once`. Ansible is the brain; Othela only
+      `serial`, `delegate_to`, `run_once`. Ansible is the brain; the control plane only
       opens a reverse tunnel for nodes behind NAT, and closes it after.
       (was 4.2, 3.12 `tunnel`)
 - [ ] Rolling update and gate conditions. (was 3.7 gate)
@@ -350,10 +350,10 @@ Planned capabilities:
 - [ ] Multi-repo management and webhook triggers, including the `--fleet-repo`
       webhook, blocked on an authentication decision. (was 4.4, 4.5, 8)
 - [ ] Scheduled runs. (was 4.7)
-- [ ] Backup and restore of Othela state, with a CI test. (was 3.12, 4.3)
+- [ ] Backup and restore of control plane state, with a CI test. (was 3.12, 4.3)
 
 Graduation: k3s-ansible built on a fleet (was 7.1), and a Concorde test for
-Othela, including a hot-patch restart under load (was 7.2).
+the control plane, including a hot-patch restart under load (was 7.2).
 
 ---
 
@@ -368,7 +368,7 @@ free. Only what a large organisation needs may be sold.
 | Halt with reason, rollback to an older commit | SSO, LDAP, custom auth |
 | Error messages, run records, logs; immutable audit log | Audit certification of the log (an enterprise need, deferred) |
 | Basic trail: who changed what, when, halt reasons | Compliance packs: FIPS 140, SOC 2, ISO 27001 |
-| Basic fleet map in Othela | Multi-site, multi-cluster coordination; namespaces (was 5.2) |
+| Basic fleet map in the control plane | Multi-site, multi-cluster coordination; namespaces (was 5.2) |
 
 - [ ] Keep commercial code in its own repository from the start. (was 5.3)
 - [ ] Publish the boundary commitment: API and data export are never behind a
@@ -384,7 +384,7 @@ free. Only what a large organisation needs may be sold.
   `ansible-playbook`. (was 3.12)
 - No `.previewed` file and no TTL lease between preview and apply. Without an
   `apply` command there is nothing to bind. (was 3.11)
-- No agent behaviour that depends on Othela being up. Resolved by ADR-0008 D1.
+- No agent behaviour that depends on the control plane being up. Resolved by ADR-0008 D1.
   (was 3.9)
 - No custom vault types in `helvilette.yml` (`exported`, `hashicorp_vault`).
   Ansible's own lookups do this. (was 4.6)
@@ -406,7 +406,7 @@ free. Only what a large organisation needs may be sold.
   at least two, trust list on the node. The remaining risk is a stolen key:
   removing it needs a channel outside the repository.
 - Syslog warnings are useless unless something ships them to a person.
-- On cloud, Helvilette competes with the landlord's tools (AWS Systems Manager,
+- On cloud, Othela competes with the landlord's tools (AWS Systems Manager,
   GCP configuration management). Its only edge is one method everywhere.
 
 ---
