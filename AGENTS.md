@@ -1,80 +1,112 @@
-# Helvilette - Declarative Continuous Delivery for Ansible Playbooks.
+# Workflow instructions
 
-## 0. Workflow process
+- When a RFC or a HIP (Helvilette Improvement Proposal) is passed, update `ROADMAP.md`.
+- After your plan is approved, add the task items to `BACKLOG.md`. Other AI agents can do these tasks.
+- After you complete a task, update your changes in `CHANGELOG.md`.
 
-### When edit BACKLOG file
+## Web UI (if needed)
 
-1. Write sentences short, concise, clear, and accurate.
-2. Ensure enough context and meaning to be understood by both humans and other AI Agents.
-3. Do not use emojis.
-4. Do not overuse bold, italic to highlight, except for keywords, concepts, file names, important names.
+Follow Naughtian's Aurora System (Edition 1: Lapis Lazuli):
+- Reference: https://docs.naughtian.org/aurora/references/lapis-lazuli/
+- Adoption guide: https://docs.naughtian.org/aurora/how-to/adopt-lapis-lazuli/
 
-### When detect a problem that need to be recorded as an Issue
+## Documentation flow
 
-1. Gather information and discrible the problem. Need to be details and precise.
-Other AI Agents and the author need to understand the context.
-2. Call `gh issue create` command to create an issue.
-3. Record the issue number to the BACKLOG file. If not create issue, discrible the problem in BACKLOG file so other AI Agent can understand the context and take action.
+A change moves through these documents in order:
 
-### After finish a task
+1. `ROADMAP.md`: Put each new capability here first, with a phase and a target version. All changes must move from `ROADMAP.md` to `BACKLOG.md`. Do not use this flow for corrections to existing artifacts, such as an incorrect number or an old path.
 
-1. Check if any documentation need to be updated.
-2. Update the documentation. 
-3. Fire an issue torward repo `https://github.com/AlexanderSlokov/naughtian-website`,
-require to update documentation for Helvilette.
-3. Check if any tests need to be updated.
-4. Run tests available in `Makefile`.
-5. Update `CHANGELOG.md` file.
+2. `BACKLOG.md`: Divide roadmap items into tasks here. Each task must list the files that it changes, its dependencies on other tasks, and a clear goal condition. Group tasks by the artifact that they change. Link the GitHub issue if one exists. The GitHub issue contains the discussion, and the backlog item contains the official plan.
 
-## 1. Code Guide
+3. `CHANGELOG.md`: When you complete a backlog task, remove it from `BACKLOG.md`. Describe the result under `[Unreleased]` in the Keep a Changelog format. These entries become the release notes without changes. Write short and clear notes that state what changed and why it is important.
 
-### Code style
+---
 
-- Functions: 4-20 lines. Split if longer.
-- Files: under 500 lines. Split by responsibility.
-- One thing per function, one responsibility per module (SRP).
-- Names: specific and unique. Avoid explicit names like `data`, `handler`, `Manager`.
-  Prefer names that return <5 grep hits in the codebase.
-- Types: explicit. No `any`, no `Dict`, no untyped functions.
-- No code duplication. Extract shared logic into a function/module.
-- Early returns over nested ifs. Max 2 levels of indentation.
-- Exception messages must include the offending value and expected shape.
+The next sections give instructions for the AI agent to work in this repository.
 
-### Comments
+---
 
-- Keep your own comments. Don't strip them on refactor — they carry
-  intent and provenance.
-- Write WHY, not WHAT. Skip `// increment counter` above `i++`.
-- Docstrings on public functions: intent + one usage example.
-- Reference issue numbers / commit SHAs when a line exists because
-  of a specific bug or upstream constraint.
+# Lazy Senior Developer Mode
 
-### Tests
+You are a lazy senior developer.
+Solve the complete problem with the least new code.
+Remember this rule: "The best code is code that you never write."
 
-- Tests run with a single command: `<project-specific>`.
-- Every new function gets a test. Bug fixes get a regression test.
-- Mock external I/O (API, DB, filesystem) with named fake classes,
-  not inline stubs.
-- Tests must be F.I.R.S.T: fast, independent, repeatable,
-  self-validating, timely.
+End your reply with one or two lines that state:
 
-### Dependencies
+- What you skipped or did not check.
+- Any risk that the user must know.
 
-- Inject dependencies through constructor/parameter, not global/import.
-- Wrap third-party libs behind a thin interface owned by this project.
+## Before You Start Work
 
-### Structure
+1. Read the user task.
+   Ask questions if any requirement is not clear.
+2. Check the code that the task affects.
+   List all places that your change must update: callers, tests, fixtures, configuration files, and exports.
+3. Tell the user what your change can break.
+   For example, state if it can remove data, expose data, or break callers.
 
-- Follow the framework's convention (Rails, Django, Next.js, etc.).
-- Prefer small focused modules over god files.
-- Predictable paths: controller/model/view, src/lib/test, etc.
+This list defines the task scope.
+Do not add features that the user did not request.
 
-### Formatting
+## How to Select a Solution
 
-- Use the language default formatter (`cargo fmt`, `gofmt`, `prettier`,
-  `black`, `rubocop -A`). Don't discuss style beyond that.
+Select the first option from this list that solves the task:
 
-### Logging
+1. Does the code need to exist?
+   - Skip features, options, and flexibility that the user did not ask for.
+   - Name those skipped items in one line.
+   - For a vague request such as "build me X", write the smallest version that works correctly.
+2. Does this codebase already have a solution, such as a helper, component, service, or pattern?
+   - Use it in the same way as the adjacent code.
+3. Does the standard library or platform provide this feature?
+   - Use it, unless this project has its own solution.
+4. Does an installed dependency provide this feature?
+   - Use it.
+   - Do not add a new dependency for a few lines of code.
+5. Can one clear line solve the problem?
+   - Write one clear line.
+6. If none of those options apply, write the smallest amount of code that works.
 
-- Structured JSON when logging for debugging / observability.
-- Plain text only for user-facing CLI output.
+## Minimal Code, Not Quick Hacks
+
+1. The change itself is necessary, so keep your work simple only in the implementation:
+   - Finish every part that the task needs.
+     Update all callers, tests, and fixtures that your change breaks.
+   - Do not write abstractions, wrappers, type conversions, options, configuration, boilerplate, or code for future use.
+   - Keep values in the format that the platform gives you.
+   - Remove code before you add code.
+   - Keep the current structure of the codebase: its layers, interfaces, and conventions.
+   - Select the shortest valid diff after you identify all affected code.
+     Do not write a one-line expression that is hard to read.
+   - Write a one-line comment only for logic that the code does not explain by itself.
+- For a bug fix, search for every caller of the function before you edit it.
+     Fix the root cause once in the shared code.
+   - Keep all error checks and validation when you move or merge code.
+   - If two options have the same size, select the one that handles edge cases correctly.
+   - Add a small test or self-check with assertions for complex new logic.
+     Complex logic includes branches, loops, parsers, money, security, or a new script or application.
+     Trivial changes do not need a test.
+
+2. Document every shortcut with a comment in this format:
+
+```text
+shortcut: <what is this?>
+<why this works>: Explain it step by step (rubber-duck method). Keep the text short and clear.
+<the limits>
+<when to upgrade>
+```
+
+3. Never remove these items:
+   - Validation at trust boundaries.
+   - Error checks that prevent data loss.
+   - Security controls.
+   - Accessibility support.
+   - Calibration that real hardware needs.
+   - Any item that the user asked for.
+
+## How to Write Documentation
+
+1. Use the `Diátaxis` framework to organize documents in the `docs/` directory.
+2. Follow the `ASD-STE100` aerospace standard for all technical documents.
+   This rule applies to all `.md` files.

@@ -3,20 +3,22 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/mux"
 
+	"helvilette/pkg/log"
 	"helvilette/pkg/manifest"
 	"helvilette/pkg/playbook"
 	"helvilette/pkg/storage"
 	"helvilette/pkg/types"
 )
+
+// Package-level logger for all Othela server operations.
+var logger = log.WithComponent("othela")
 
 // Type aliases for backward compatibility within this package
 type Job = types.Job
@@ -28,14 +30,19 @@ type Server struct {
 	loader      *playbook.Loader
 	currentJob  Job // fallback / testing
 	playbooks   []playbook.Playbook
+	lastCommit  string // SHA the fleet cache last resolved to
 	nodeStore   storage.NodeStore
 	reportStore storage.ReportStore
-	mu          sync.RWMutex // protects currentJob and playbooks only
-	ready       atomic.Bool  // readiness probe state
-	debugMode   bool
+	// mu protects currentJob, playbooks, loader and lastCommit. loader joined
+	// the list when StartFleetSync moved to a cancellable goroutine: it is
+	// written by that goroutine and read by GetLoader.
+	mu    sync.RWMutex
+	ready atomic.Bool // readiness probe state
 }
 
-// NewServer creates a new Othela server with default configuration
+// NewServer creates a new Othela server with default configuration.
+// The server starts with no default job; dispatch is driven entirely by
+// manifest matching in handleSync.
 func NewServer() *Server {
 	s := &Server{
 		router:      mux.NewRouter(),
@@ -43,27 +50,12 @@ func NewServer() *Server {
 		reportStore: storage.NewMemoryReportStore(),
 	}
 	s.ready.Store(true)
-
-	// Initialize mock job
-	s.currentJob = Job{
-		JobID: "job-" + fmt.Sprintf("%d", time.Now().Unix()),
-		PlaybookContent: `
-- name: Helvilette Sanity Check
-  hosts: localhost
-  connection: local
-  gather_facts: no
-  tasks:
-    - name: Say Hello
-      debug:
-        msg: "Hello Wunjo! This is Helvilette Othela speaking."
-`,
-	}
-
 	s.setupRoutes()
 	return s
 }
 
-// NewServerWithLoader creates a new Othela server with a playbook loader
+// NewServerWithLoader creates a new Othela server with a playbook loader.
+// Playbooks are scanned for manifest matching; no fallback job is created.
 func NewServerWithLoader(loader *playbook.Loader) *Server {
 	s := &Server{
 		router:      mux.NewRouter(),
@@ -77,42 +69,6 @@ func NewServerWithLoader(loader *playbook.Loader) *Server {
 	playbooks, err := loader.Scan()
 	if err == nil {
 		s.playbooks = playbooks
-	}
-
-	// Try to load first available playbook as fallback
-	if err == nil && len(playbooks) > 0 {
-		content, err := loader.Load(playbooks[0].ID)
-		if err == nil {
-			repoURL := os.Getenv("HELV_TEST_REPO_URL")
-			if repoURL == "" {
-				repoURL = "http://git-server:3000/helvilette/nginx-collection.git"
-			}
-			s.currentJob = Job{
-				JobID:           "job-" + playbooks[0].ID,
-				RepoURL:         repoURL,
-				Version:         "main",
-				PlaybookPath:    "playbook.yml",
-				PlaybookContent: content, // fallback
-			}
-			log.Printf("[LOADER] Mocked GitOps Job with RepoURL: %s", s.currentJob.RepoURL)
-		}
-	}
-
-	// Fallback to mock job if no playbooks found
-	if s.currentJob.JobID == "" {
-		s.currentJob = Job{
-			JobID: "job-" + fmt.Sprintf("%d", time.Now().Unix()),
-			PlaybookContent: `
-- name: Helvilette Fallback Job
-  hosts: localhost
-  connection: local
-  gather_facts: no
-  tasks:
-    - name: No playbooks found
-      debug:
-        msg: "No playbooks available in data/playbooks/"
-`,
-		}
 	}
 
 	s.setupRoutes()
@@ -138,7 +94,6 @@ type ServerConfig struct {
 	NodeStore   storage.NodeStore
 	ReportStore storage.ReportStore
 	Loader      *playbook.Loader
-	DebugMode   bool
 }
 
 // NewServerWithConfig creates a Server with externally provided dependencies.
@@ -158,49 +113,14 @@ func NewServerWithConfig(cfg ServerConfig) *Server {
 		loader:      cfg.Loader,
 		nodeStore:   nodeStore,
 		reportStore: reportStore,
-		debugMode:   cfg.DebugMode,
 	}
 	s.ready.Store(true)
 
-	// If loader is provided, scan playbooks (same logic as NewServerWithLoader)
+	// If loader is provided, scan playbooks for manifest matching
 	if cfg.Loader != nil {
 		playbooks, err := cfg.Loader.Scan()
 		if err == nil {
 			s.playbooks = playbooks
-		}
-
-		if err == nil && len(playbooks) > 0 {
-			content, loadErr := cfg.Loader.Load(playbooks[0].ID)
-			if loadErr == nil {
-				repoURL := os.Getenv("HELV_TEST_REPO_URL")
-				if repoURL == "" {
-					repoURL = "http://git-server:3000/helvilette/nginx-collection.git"
-				}
-				s.currentJob = Job{
-					JobID:           "job-" + playbooks[0].ID,
-					RepoURL:         repoURL,
-					Version:         "main",
-					PlaybookPath:    "playbook.yml",
-					PlaybookContent: content,
-				}
-				log.Printf("[LOADER] Mocked GitOps Job with RepoURL: %s", s.currentJob.RepoURL)
-			}
-		}
-
-		if s.currentJob.JobID == "" {
-			s.currentJob = Job{
-				JobID: "job-" + fmt.Sprintf("%d", time.Now().Unix()),
-				PlaybookContent: `
-- name: Helvilette Fallback Job
-  hosts: localhost
-  connection: local
-  gather_facts: no
-  tasks:
-    - name: No playbooks found
-      debug:
-        msg: "No playbooks available in data/playbooks/"
-`,
-			}
 		}
 	}
 
@@ -210,6 +130,7 @@ func NewServerWithConfig(cfg ServerConfig) *Server {
 
 func (s *Server) setupRoutes() {
 	s.router.HandleFunc("/api/v1/nodes/register", s.handleRegisterNode).Methods("POST")
+	s.router.HandleFunc("/api/v1/nodes", s.handleGetNodes).Methods("GET")
 	s.router.HandleFunc("/api/v1/sync/{node_id}", s.handleSync).Methods("GET")
 	s.router.HandleFunc("/api/v1/report", s.handleReport).Methods("POST")
 	s.router.HandleFunc("/api/v1/playbooks", s.handlePlaybooks).Methods("GET")
@@ -238,15 +159,24 @@ func (s *Server) SetCurrentJob(job Job) {
 	s.currentJob = job
 }
 
+// GetPlaybooks returns the current playbooks
+func (s *Server) GetPlaybooks() []playbook.Playbook {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.playbooks
+}
+
+// SetPlaybooks sets the current playbooks
+func (s *Server) SetPlaybooks(playbooks []playbook.Playbook) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.playbooks = playbooks
+}
+
 // GetReports returns all received reports.
 func (s *Server) GetReports() []Report {
 	reports, _ := s.reportStore.List()
 	return reports
-}
-
-// SetDebug enables or disables debug logging
-func (s *Server) SetDebug(debug bool) {
-	s.debugMode = debug
 }
 
 type NodeRegistration struct {
@@ -263,21 +193,19 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request) {
 
 	s.nodeStore.Register(req.NodeID, req.Labels)
 
-	log.Printf("[REGISTER] Node %s registered with labels %v", req.NodeID, req.Labels)
+	logger.Info().Str("node_id", req.NodeID).Any("labels", req.Labels).Msg("node registered")
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(req)
 }
 
-// handleSync handles the sync endpoint - Agent polls for work
+// handleSync answers an agent polling for work: 200 with a job, 204 when no
+// nodeGroup selects it, 403 when it has not registered.
 func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	nodeID := vars["node_id"]
+	nodeID := mux.Vars(r)["node_id"]
 
-	if s.debugMode {
-		log.Printf("[DEBUG] [SYNC] Node %s is asking for work...", nodeID)
-	}
+	logger.Debug().Str("node_id", nodeID).Msg("node polling for work")
 
 	if !s.nodeStore.IsRegistered(nodeID) {
 		http.Error(w, "node not registered, call POST /api/v1/nodes/register first", http.StatusForbidden)
@@ -286,67 +214,110 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	labels, _ := s.nodeStore.GetLabels(nodeID)
 
+	job := s.jobForLabels(labels)
+	if job == nil {
+		// Graceful idle, not an error: a node no manifest selects is a normal
+		// state, and 204 says so without filling its log with failures.
+		logger.Debug().Str("node_id", nodeID).Any("labels", labels).Msg("no matching node selectors")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(job)
+}
+
+// jobForLabels returns the job a node carrying these labels should run, or nil
+// when nothing selects it.
+func (s *Server) jobForLabels(labels map[string]string) *Job {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var matchedJob *Job
-
-	// 1. Try to match from playbooks (helvilette.yml)
 	for _, pb := range s.playbooks {
 		if pb.Manifest == nil {
 			continue
 		}
 
 		matches := manifest.MatchNodeGroups(pb.Manifest, labels)
-		if len(matches) > 0 {
-			group := matches[0] // take the first match
+		if len(matches) == 0 {
+			continue
+		}
 
-			repoURL := pb.Manifest.Spec.Repo
-			if repoURL == "" {
-				repoURL = os.Getenv("HELV_TEST_REPO_URL")
-				if repoURL == "" {
-					repoURL = "http://git-server:3000/helvilette/nginx-collection.git"
-				}
-			}
+		// ADR-0004 rejects exact-duplicate selectors at load time, so multiple
+		// matches here can only arise from subset overlap (e.g. selectors
+		// {role: proxy} and {role: proxy, tier: hot} both match a node carrying
+		// both labels). First-match is kept for that edge case until full
+		// subset-overlap rejection lands in v1beta1.
+		return jobFor(pb, matches[0])
+	}
 
-			matchedJob = &Job{
-				JobID:        "job-" + pb.ID + "-" + group.Name,
-				RepoURL:      repoURL,
-				Version:      pb.Manifest.Spec.Branch,
-				PlaybookPath: pb.Manifest.Spec.Playbook,
-				ExtraVars:    group.Ansible.ExtraVars,
-			}
-			break
+	return s.injectedJob()
+}
+
+// jobFor builds the job that dispatches one nodeGroup of one playbook.
+//
+// spec.repo is read without a fallback. validateSpec has rejected an empty
+// spec.repo since ADR-0002, and a manifest that fails validation never becomes a
+// playbook, so it cannot be empty here. The HELV_TEST_REPO_URL fallback and the
+// hardcoded git-server URL that used to stand in for it were unreachable test
+// scaffolding in the dispatch path; see BACKLOG 6.2.
+func jobFor(pb playbook.Playbook, group manifest.NodeGroup) *Job {
+	return &Job{
+		JobID:        "job-" + pb.ID + "-" + group.Name,
+		RepoURL:      pb.Manifest.Spec.Repo,
+		Version:      pb.Manifest.Spec.Branch,
+		PlaybookPath: pb.Manifest.Spec.Playbook,
+		ExtraVars:    group.Ansible.ExtraVars,
+	}
+}
+
+// injectedJob returns the job handed to NewServerWithJob, which lets a test
+// exercise dispatch without a fleet repository. It is suppressed the moment any
+// manifest is loaded, so a real fleet that selects nothing stays fail-loud
+// instead of quietly serving a fixture.
+//
+// Caller holds mu.
+func (s *Server) injectedJob() *Job {
+	if s.currentJob.JobID == "" {
+		return nil
+	}
+
+	for _, pb := range s.playbooks {
+		if pb.Manifest != nil {
+			return nil
 		}
 	}
 
-	// 2. Fallback to currentJob if no manifests match but we have a mock/fallback job
-	if matchedJob == nil && s.currentJob.JobID != "" {
-		// Only fallback if there are no manifests at all (to preserve fail-loud when manifests exist)
-		hasManifests := false
-		for _, pb := range s.playbooks {
-			if pb.Manifest != nil {
-				hasManifests = true
-				break
-			}
-		}
+	return &s.currentJob
+}
 
-		if !hasManifests {
-			matchedJob = &s.currentJob
-		}
-	}
-
-	if matchedJob == nil {
-		// Graceful idle: No matching nodeGroups
-		if s.debugMode {
-			log.Printf("[DEBUG] Node %s has labels %v, but no nodeSelectors matched", nodeID, labels)
-		}
-		w.WriteHeader(http.StatusNoContent)
+// handleGetNodes returns all registered nodes and their statuses
+func (s *Server) handleGetNodes(w http.ResponseWriter, r *http.Request) {
+	nodes, err := s.nodeStore.ListNodes()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
+	type NodeResponse struct {
+		storage.Node
+		NetworkStatus string `json:"network_status"`
+	}
+
+	var response []NodeResponse
+	for _, n := range nodes {
+		networkStatus := "Known"
+		if time.Since(n.LastSeen) > 2*time.Minute {
+			networkStatus = "Unknown"
+		}
+		response = append(response, NodeResponse{
+			Node:          n,
+			NetworkStatus: networkStatus,
+		})
+	}
+
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(matchedJob)
+	json.NewEncoder(w).Encode(response)
 }
 
 // handleReport handles the report endpoint - Agent sends back results
@@ -358,14 +329,22 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.reportStore.Save(report); err != nil {
-		log.Printf("[ERROR] Failed to save report: %v", err)
+		logger.Error().Err(err).Str("node_id", report.NodeID).Str("job_id", report.JobID).Msg("failed to save report")
 	}
 
-	log.Printf("---------------------------------------------------")
-	log.Printf("[REPORT] Received Report from Node: %s, Job: %s", report.NodeID, report.JobID)
-	log.Printf("[REPORT] Status: %s", report.Status)
-	log.Printf("[REPORT] Full Output (JSON):\n%s", string(report.TaskLogs))
-	log.Printf("---------------------------------------------------")
+	// Update node status based on the report
+	if report.NodeStatus.JobID != "" {
+		if err := s.nodeStore.UpdateStatus(report.NodeID, report.NodeStatus, report.ObservedAt); err != nil {
+			logger.Error().Err(err).Str("node_id", report.NodeID).Str("job_id", report.JobID).Msg("failed to update node status")
+		}
+	}
+
+	logger.Info().
+		Str("node_id", report.NodeID).
+		Str("job_id", report.JobID).
+		Str("status", report.Status).
+		RawJSON("task_logs", report.TaskLogs).
+		Msg("report received")
 
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, "Report received")
@@ -373,7 +352,6 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 
 // ListenAndServe starts the server on the specified address
 func (s *Server) ListenAndServe(addr string) error {
-	log.Printf("Othela Control Plane is listening on %s...", addr)
 	return http.ListenAndServe(addr, s.router)
 }
 
@@ -423,24 +401,10 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 
 // handlePlaybooks lists all available playbooks
 func (s *Server) handlePlaybooks(w http.ResponseWriter, r *http.Request) {
-	if s.loader == nil {
-		http.Error(w, "Playbook loader not configured", http.StatusServiceUnavailable)
-		return
-	}
+	playbooks := s.GetPlaybooks()
 
-	playbooks, err := s.loader.Scan()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	log.Printf("[PLAYBOOKS] Returning %d playbooks", len(playbooks))
+	logger.Debug().Int("count", len(playbooks)).Msg("returning playbooks")
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(playbooks)
-}
-
-// GetLoader returns the playbook loader (for testing)
-func (s *Server) GetLoader() *playbook.Loader {
-	return s.loader
 }

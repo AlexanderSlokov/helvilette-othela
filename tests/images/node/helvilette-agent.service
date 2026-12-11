@@ -1,0 +1,30 @@
+[Unit]
+Description=Helvilette Agent
+Documentation=https://github.com/AlexanderSlokov/Helvilette
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+
+# Runs as root deliberately: the agent applies system state through Ansible,
+# which installs packages and manages other systemd units.
+
+# The per-node settings: REPO_URL, the repository this node pulls, and
+# AGENT_LABELS. node-id is left to default to the hostname. The leading dash
+# means a missing file is not an error; the agent then refuses to start and
+# says repoURL is unset.
+EnvironmentFile=-/etc/helvilette/agent.env
+
+StateDirectory=helvilette/agent
+SyslogIdentifier=helvilette-agent
+
+ExecStart=/usr/local/bin/agent \
+    --poll-interval=5s \
+    --workspace-dir=/var/lib/helvilette/agent
+
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -8,6 +8,356 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* **Helvilette emits native journal fields when it runs as a systemd unit.**
+  Every key becomes a real journald field, so an operator can address them:
+
+  ```
+  journalctl NODE_ID=node-1
+  journalctl COMPONENT=playbook-loader
+  journalctl -t 'helvilette*' -o cat     # prose, not a JSON document
+  ```
+
+  Previously the whole JSON line landed in one opaque `MESSAGE`, so no field query
+  matched anything and a log collector needed a JSON parse stage before any of it
+  was usable. Alloy and Netdata read journald the moment they are installed, so
+  this is what makes Helvilette's logs collectable without handing any collector a
+  path. Implemented in `pkg/log/journald.go` on `journal.Send` from
+  `github.com/coreos/go-systemd/v22`, which was already a direct dependency — no
+  new one was added. ([ADR-0007](docs/informations/ADRs/ADR-0007.md) D2)
+
+  There is no `JSON` field duplicating the original line, unlike zerolog's own
+  journald writer: `journalctl -o json` reconstructs the record from the fields,
+  so keeping one would only double the volume.
+
+* `pkg/log.IdentifierFor` derives a component's `SYSLOG_IDENTIFIER` from its
+  binary name. A native journal send does not inherit the unit's
+  `SyslogIdentifier=` — that applies to the stream transport — so the binary has to
+  send its own, and `TestOthelaUnitIdentifierMatchesTheBinary` and its Agent
+  counterpart assert the unit and the binary have not drifted apart. Without that
+  the `journalctl -t 'helvilette*'` shipped in the previous release would have
+  silently stopped finding anything.
+
+### Changed
+
+* **The agent works alone: it pulls its own repository and never talks to
+  Othela** (#43, ADR-0008 D1). Breaking. The agent used to register with
+  Othela, poll it for a job, and report back. `RegisterNode` retried forever, so
+  with Othela down no node did anything. Now every `pollInterval` it:
+  - pulls `repoURL` at `branch` (new settings, in `agent.yaml`, `REPO_URL` /
+    `REPO_BRANCH`, or `--repo-url` / `--branch`);
+  - reads the root `helvilette.yml` (`v1alpha2`, ADR-0009);
+  - runs every playbook matching its labels, in file order, stopping at the
+    first failure.
+
+  A commit runs once, whatever its result, until the next commit (like
+  `ansible-pull --only-if-changed`); an interrupted run is the exception and
+  runs again. `apply: auto` playbooks change the machine; all others run with
+  `--check --diff`. `vault-password-file` is now passed to `ansible-playbook`;
+  it was ignored before.
+
+  The record is local: `last_run_summary.json`, which gains a `reason` field,
+  and each playbook's Ansible output in `runs/<name>.json`, mode 0600.
+
+  Removed outright, no deprecation: `othelaURL`, `OTHELA_URL`, `--othela-url`.
+  A config that still sets `othelaURL` is rejected. `repoURL` is required; the
+  agent refuses to start without it and says how to set it.
+
+* Operator-facing messages from the agent and the manifest parser no longer
+  cite internal documents such as "ADR-0009 D9". They say what failed, what
+  was not done, and what to do. Code comments in the agent, `pkg/manifest`,
+  `pkg/git` and the e2e suite were rewritten the same way: the reason is stated
+  in place, without pointing to ADRs or issues. AGENTS.md records the rule.
+
+* **`git.EnsureRepo` clones again when the URL changes.** A fetch uses the URL
+  stored in the existing checkout, not the one passed in, so a node whose
+  `repoURL` changed would have kept pulling the old repository and reported
+  success. The agent now keeps one `checkout` directory whatever the URL, which
+  is what exposed this. A checkout whose `origin` differs from the requested
+  URL is discarded and cloned again, with a warning naming both URLs. Othela's
+  fleet cache gets the same behaviour. (#43)
+
+* An invalid `pollInterval` from the environment or the CLI is now an error
+  naming its source. It used to be ignored silently, leaving the agent on the
+  default.
+
+* Agent configuration declares each setting once (`cmd/agent/config_layers.go`)
+  with its YAML key, environment variable and flag. The three sources used to
+  be three hand-written blocks that had to be kept in step.
+  `LoadConfig` takes the parsed flags instead of six positional strings.
+
+* e2e: `node-1` pulls `nginx-collection` directly; its root `helvilette.yml` is
+  the first `v1alpha2` fixture. The agent no longer waits for Othela to be
+  healthy. A new spec stops Othela, pushes a commit, and asserts the agent
+  runs it. Failure diagnostics read the agent's saved Ansible output instead of
+  Othela's reports, which no longer arrive.
+
+* **The agent's default workspace is `/var/lib/helvilette/agent`, not
+  `/tmp/helvilette`.** (#43, breaking for anyone relying on the old default)
+  `/tmp` may be wiped on reboot, and `last_run_summary.json` went with it. That
+  file is how the agent detects a run interrupted by a crash or a power cut, so
+  the agent lost exactly the record it needed. The new default matches
+  `StateDirectory=helvilette/agent` in the unit. A non-root developer cannot
+  write there: `make run-agent` now passes `--workspace-dir=.agent-workspace`, and
+  the error names the path and the flag to change it.
+
+* **Agent state files are written atomically** (#43). `last_run_summary.json`
+  and the extra-vars file go through `writeFileAtomic`: a temporary file in the
+  same directory, `fsync`, then `rename`. A crash mid-write leaves the old file
+  or the new one, never a truncated one. (ADR-0008 D4)
+
+* **`extra_vars` are written to the workspace, not into the Git checkout**
+  (#43). `.helvilette_extra_vars.json` inside the repository dirtied the tree
+  that `git.EnsureRepo` hard-resets. The file is now `extra_vars.json` in the
+  workspace, mode 0600 because it may carry credentials. Its write error used to
+  be discarded, so Ansible ran without the variables and nobody was told; now the
+  job fails and says so.
+
+* The e2e suite matches the one-node stack. `node-2` was removed from
+  `e2e.compose.yml` on purpose in `0e2e07c` to save resources, but four specs
+  still waited for it and failed after their timeouts. Agent nodes are now listed
+  once, in `agentNodes` in `tests/e2e/compose_test.go`, and every spec loops over
+  that list.
+
+* `Agent.ExecutePlaybook` was about 110 lines. It is now one function per step:
+  `ensureWorkspace`, `resolvePlaybook`, `checkoutPlaybook`, `ansibleCommand`,
+  `ansibleArgs`, `writeExtraVars`, `runAnsible`, `asJSONOutput`. Each is within the
+  20-line limit in AGENTS.md. Behaviour is unchanged apart from the three items
+  above.
+
+* **Manifest `v1alpha2` is decided and parsed**; the agent does not use it yet.
+  [ADR-0009](docs/informations/ADRs/ADR-0009.md):
+  - one `helvilette.yml` at the repository root;
+  - an ordered `spec.playbooks` list, each with `apply: auto | plan`, defaulting
+    to `plan`;
+  - `nodeGroups` kept per playbook;
+  - `spec.repo`, `spec.branch`, `spec.vault` and `metadata.namespace` removed;
+  - `probes` reserved.
+
+  `pkg/manifest` implements it next to `v1alpha1`, which Othela still reads:
+  `ParseRepoManifest`, `DecodeRepoManifest`, `ValidateRepoManifest` and
+  `SelectPlaybooks`. Decoding is strict, so a misspelt key fails instead of
+  silently leaving a playbook in plan mode. A removed `v1alpha1` field fails
+  with what replaced it, and a `v1alpha1` file fails with a pointer to the
+  migration. `probes` fails by name until it has a schema. The nodeGroup checks
+  shared with `v1alpha1` now take a field path; `v1alpha1` messages are
+  unchanged.
+
+  The Kubernetes envelope stays. The design doctrine is reworded to say what it
+  meant: do not copy Kubernetes' topology mechanically; its file format and
+  state-handling logic may still be absorbed.
+
+* **Direction: the agent stands alone, and Othela is frozen.**
+  [ADR-0008](docs/informations/ADRs/ADR-0008.md) records the decision. It
+  follows the design doctrine and the roadmap written on 2026-10-11 under
+  `docs/references/`. The agent will pull, check, apply and record on its own,
+  in the way `ansible-pull` works, with no control plane. Othela stays in the
+  tree, but its development stops until a real team needs multi-node
+  coordination; rolling updates will be its job then. Health probes and opt-in
+  remediation stay core agent features.
+
+  `BACKLOG.md` is rewritten into Phases 0 to 3. Each carried item cites its old
+  section as `(was x.y)`. The previous backlog is archived verbatim in
+  `docs/references/plans/backlog_v0_othela_first.md`. The agent's current gaps
+  against the new direction are tracked in issue #43. No code changed in this
+  entry.
+
+* **Behaviour outside systemd is unchanged**, and the rule for choosing is now the
+  one systemd documents. The sink is selected by `JOURNAL_STREAM`, which systemd
+  sets only for its own units, not by the presence of
+  `/run/systemd/journal/socket`: that socket also exists when an operator runs the
+  binary by hand, where upgrading to journald would swallow their terminal output.
+  Precedence is journald, then `HELVILETTE_DEV=1` console, then JSON on stdout.
+  ADR-0007 D2 is amended in place to record the correction.
+
+* `pkg/log` now formats console output *behind* the swap point rather than in
+  front of it, so `SetOutput` is the single seam for every destination. Existing
+  tests that capture logs are unaffected.
+
+### Removed
+
+* 42 modules dropped from `go.mod` by `go mod tidy`. The e2e suite stopped using
+  `testcontainers-go` when it moved to driving `e2e.compose.yml` directly, and its
+  dependency tree had been carried since.
+
+
+### Removed
+
+* **Unreachable test scaffolding in Othela's dispatch path.** `handleSync` fell
+  back to `HELV_TEST_REPO_URL` and then to a hardcoded
+  `http://git-server:3000/helvilette/nginx-collection.git` when a manifest's
+  `spec.repo` was empty. `validateSpec` has rejected an empty `spec.repo` since
+  ADR-0002, and a manifest that fails validation never becomes a playbook, so the
+  branch could not be reached. Nothing set the variable either once the e2e
+  rebuild dropped it from the compose file. (BACKLOG 6.2)
+
+### Changed
+
+* **Two files that exceeded the 500-line ceiling in AGENTS.md are split by
+  responsibility.** `cmd/agent/main.go`, 819 lines, becomes `config.go`,
+  `agent.go`, `executor.go` and `main.go`; its tests are split the same way so a
+  test file still sits beside what it tests. `cmd/othela/server.go`, 530 lines,
+  becomes `server.go` and `fleetsync.go`. No behaviour change: the test count is
+  unchanged and the race detector stays clean. The largest non-test file in the
+  tree is now 410 lines. (BACKLOG 6.7)
+
+* `handleSync` was 80 lines against a 4-20 line rule. It is now the HTTP concerns
+  plus `jobForLabels`, `jobFor` and `injectedJob`, the last of which documents
+  why a server built by `NewServerWithJob` stops serving its fixture as soon as a
+  real manifest loads.
+
+### Added
+
+* `TestAgentUnitFlagsExistOnTheCLI` guards the Agent's systemd unit against the
+  flag drift that caused issue #33, the way `TestOthelaUnitFlagsExistOnTheCLI`
+  already guarded Othela's. It needed `newRootCmd()` to be separated from `main()`
+  first: a `cobra.Command` built inside `main` cannot be reached from a test.
+  Both guards are verified to fail when a unit passes a flag the binary lacks.
+
+
+### Changed (Breaking)
+
+* **The Vagrant manual-test environment is deleted and replaced by a Compose stack
+  of systemd-in-container nodes.** `docker-compose.e2e.yaml` is renamed
+  `e2e.compose.yml` and is now the only definition of the stack: the Ginkgo suite
+  brings that file up rather than declaring the same four services a second time.
+  The previous split had to be edited in pairs, and issue #33 is what that looks
+  like when it fails.
+
+  Othela and the agents run under `geerlingguy/docker-ubuntu2404-ansible` with
+  systemd as PID 1, as `helvilette-othela.service` and `helvilette-agent.service`.
+  Managing systemd units is what Helvilette does, so a foreground-process
+  container could not exercise it — nor journald, which is what makes logs
+  collectable without configuring a path.
+
+  The git server image commits three repositories at build time: `fleet` (the
+  manifests Othela reads) and `nginx-collection` and `baseline` (the playbooks
+  agents run). Fleet and playbook repositories are now separate, as ADR-0003
+  intended; the previous fixture used one repository for both, so the separation
+  was never exercised.
+
+  `Dockerfile.othela` and `Dockerfile.agent` move to `build/othela/Dockerfile` and
+  `build/agent/Dockerfile`. `Dockerfile.gitserver` is replaced by
+  `tests/images/gitserver/Dockerfile`. Fixtures move from `tests/e2e/data/playbooks/`
+  to `tests/fixtures/` and are tracked. See
+  [ADR-0007](docs/informations/ADRs/ADR-0007.md).
+
+### Fixed
+
+* **The E2E suite had been failing since 2026-09-07** and nothing acted on it. It
+  asserted on `"[DEBUG] Node agent-02 has labels"`, a plain-text log line that the
+  zerolog migration in the same release replaced with JSON, so the assertion could
+  never match again. The suite is rewritten around the compose stack and no longer
+  greps for log prose where an API answer will do.
+
+* **Nothing built the distributable images.** Their only consumer was the e2e
+  stack, which no longer uses them. `make images` builds both and CI runs it as
+  its own job, because an image nothing builds stops being buildable without
+  anyone noticing — which is how the Vagrant environment died.
+
+* **CI never ran the race detector.** Added as its own step. Two data races in the
+  fleet sync path had lived undetected; see #38.
+
+* `tests/fixtures/baseline/` (recovered from the deleted `vagrant/baseline-repo/`,
+  which was gitignored) declared `nodeSelector: {}`. ADR-0004 rejects an empty
+  selector at load time because it matches no node while reading as "matches every
+  node", so that playbook was never dispatched to anything. It now carries a real
+  selector.
+
+### Added
+
+* `make journal` follows Helvilette's units on a node, with `NODE=` selecting
+  which. Per-unit output lives in journald rather than the container log now that
+  the nodes run systemd, so `make logs` shows the boot transcript and this shows
+  Helvilette.
+
+* Both units set a `helvilette-` `SyslogIdentifier`, so `journalctl -t 'helvilette*'`
+  selects the whole product without knowing either unit name. This is the first
+  half of ADR-0007 D2; emitting native journal fields rather than JSON inside
+  `MESSAGE` is the next item in BACKLOG section 8.
+
+
+### Fixed
+
+* **Othela never picked up commits pushed to `--fleet-repo` after startup.** The
+  poll loop ran on schedule, but `pkg/git` resolved the branch with go-git's
+  `ResolveRevision`, which expands a bare name through `refs/heads/<branch>`
+  before `refs/remotes/<branch>`. A fetch advances only `refs/remotes/origin/*`,
+  so `refs/heads/main` stayed at the commit the clone landed on and every poll
+  checked out that same commit while logging success. `EnsureRepo` now resolves
+  `refs/remotes/origin/<ref>`, then `refs/tags/<ref>`, then `<ref>` as a commit
+  SHA, and converges the worktree with a hard reset. It returns the resolved SHA,
+  which Othela logs as `fleet_commit` / `previous_commit`. The same call path is
+  used by the Agent, so a job pinned to a branch also ran a stale commit.
+  ([#32](https://github.com/AlexanderSlokov/Helvilette/issues/32), ADR-0005)
+
+* **The playbook loader gave no account of what it skipped.** `{"count":0}` named
+  neither the directory scanned nor how many files were examined, and a manifest
+  named `helvilette.yaml` was passed over in silence. Every path the walk declines
+  now logs with a `skip_reason` (`hidden_dir`, `not_a_manifest`, `parse_rejected`),
+  a near-miss filename warns naming both what was found and what was expected, and
+  the closing line carries `base_dir`, `files_examined`, `skipped`, `rejected` and
+  `near_misses`. A count of zero is logged at WARN, not INFO: it means no node will
+  be dispatched anything.
+  ([#34](https://github.com/AlexanderSlokov/Helvilette/issues/34), ADR-0006)
+
+* **Two data races in the fleet sync path.** `Server.loader` was written by the
+  sync goroutine while `GetLoader` read it, and `Loader.playbooks` was rewritten by
+  `Scan` while `Get` / `GetByName` read it from HTTP handlers. Both are now guarded.
+  `go test -race ./cmd/... ./pkg/...` is clean.
+
+* **The fleet sync goroutine outlived graceful shutdown.** It had no exit. It now
+  takes a `context.Context`, cancelled during drain alongside `SetReady(false)`.
+
+* **A half-finished clone of the fleet repository never self-healed.** A cache
+  directory that existed but would not open as a repository failed on every
+  subsequent poll. It is now discarded and cloned again — on an open failure only,
+  never on a fetch failure, so a network outage leaves the existing checkout intact.
+
+* **README documented `--playbook-dir`**, a flag removed in ADR-0003 that exits
+  with an error when passed, and documented none of the fleet flags.
+
+### Changed (Breaking)
+
+* Othela now resolves playbooks (manifests) exclusively by Git reference. The `--playbook-dir` flag has been removed and replaced by `--fleet-repo` (required) and `--fleet-branch`. This completes the GitOps transition described in ADR-0003 and Issue #24.
+
+* `git.EnsureRepo` returns `(string, error)` instead of `error`; the string is the
+  resolved commit SHA. `Server.StartFleetSync` takes a `context.Context` and a
+  `FleetSyncConfig` in place of four positional arguments. Both call sites are
+  updated. (ADR-0005)
+
+### Added
+
+* `pkg/log.SetOutput(io.Writer) io.Writer` redirects all log output and returns the
+  previous destination. Log lines are part of the loader's contract now, so tests
+  have to be able to read them back.
+
+* Tests for `pkg/git`, which previously had none — including
+  `TestEnsureRepo_PicksUpCommitsPushedAfterClone`, the regression test for #32,
+  which fails against the previous implementation.
+
+* `TestE2EComposeFlagsExistOnTheCLI` reads the `othela` service's command list out
+  of `docker-compose.e2e.yaml` and asserts every long flag it passes is registered
+  on the CLI. This is the check whose absence let
+  [#33](https://github.com/AlexanderSlokov/Helvilette/issues/33) ship; #33 itself
+  was already fixed by commit `caab99c`.
+
+* **BREAKING — API group domain migration.** The manifest `apiVersion` group changed from `helvilette.io` to `helvilette.naughtian.org`. All manifests must use `apiVersion: helvilette.naughtian.org/v1alpha1`. The previous domain was never registered to this project; the new group uses a subdomain of the project-owned `naughtian.org` domain, which is the strictly correct convention per ADR-0002.
+
+### Changed
+
+* **Othela logging migrated from stdlib `log` to structured JSON (zerolog).**
+  All `log.Printf` / `log.Fatalf` calls in `cmd/othela/` have been replaced with
+  structured zerolog calls via `helvilette/pkg/log`. Log output is now exclusively
+  JSON in production (or human-readable when `HELVILETTE_DEV=1`), consistent with
+  the Agent. The `--log-level` flag now connects to zerolog global level filtering
+  instead of only toggling a `debugMode` boolean. The `DebugMode` field has been
+  removed from `ServerConfig`, and the `SetDebug()` method has been removed from
+  `Server`. Error messages now include actionable context (e.g. which flag to check,
+  which directory to verify).
+  ([#31](https://github.com/AlexanderSlokov/Helvilette/issues/31))
+
+### Added
+
 * `helvilette.yml` is now validated when it is loaded. `apiVersion` and `kind` must match
   exactly, and `metadata.name`, `spec.repo`, `spec.playbook`, a non-empty `spec.nodeGroups`,
   and a non-empty `nodeSelector` on every group are required. Each rejection names the
@@ -37,6 +387,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+* **BREAKING — Manifests with overlapping `nodeGroup` selectors are rejected.** Previously,
+  if multiple node groups had identical label selectors (e.g., both targeting `role: edge-proxy`),
+  the agent would only apply the first one and silently ignore the rest. This was a source of
+  confusion as conflicting `extra_vars` or `vault-password-file` values would be ignored without
+  any indication. Now, validation will fail at load time, requiring the operator to provide
+  distinct selectors for each group. See [ADR-0004](docs/informations/ADRs/ADR-0004.md).
+  ([#15](https://github.com/AlexanderSlokov/Helvilette/issues/15))
+* **BREAKING — `Job.PlaybookContent` removed from the wire format.** The field carried an
+  inline Ansible playbook and was the original delivery mechanism before GitOps references
+  (`RepoURL`, `PlaybookPath`, `Version`) replaced it. No production code path read or wrote
+  it; only tests and fallback constructors kept it alive. The agent now rejects a job that
+  carries neither `RepoURL` nor `PlaybookPath` with a clear error instead of silently writing
+  empty content to disk. All mock/fallback inline-content jobs in Othela have been deleted;
+  dispatch is driven entirely by manifest matching.
+  ([#25](https://github.com/AlexanderSlokov/Helvilette/issues/25))
+
 * **BREAKING — `--data-dir` removed, replaced by `--playbook-dir` and `--state-dir`.** The old
   flag named the directory Othela loads playbooks from, and also received the SQLite database at
   `{data-dir}/server/db/state.db`. Read-only input and read-write state therefore shared a
@@ -59,7 +425,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   ([#20](https://github.com/AlexanderSlokov/Helvilette/issues/20))
 
 * **BREAKING — manifest schema identity.** `helvilette.yml` now requires
-  `apiVersion: helvilette.io/v1alpha1` and `kind: PlaybookDeployment`, replacing the previous
+  `apiVersion: helvilette.naughtian.org/v1alpha1` and `kind: PlaybookDeployment`, replacing the previous
   `apps/v1` / `Cluster`. `apps/v1` is an occupied Kubernetes in-tree group and the domain-less
   form is a 1.x holdover, not a pattern for new groups; projects file their own kinds under a
   domain they own, as k3s does with `k3s.cattle.io` and `helm.cattle.io`. `v1alpha1` reflects
@@ -145,6 +511,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `./pkg/...` as separate steps, which never executed `./cmd/agent/...` despite its 552-line
   test file, and ran `./pkg/storage/...` twice. Collapsed into one step covering `./cmd/...`
   and `./pkg/...`. ([#17](https://github.com/AlexanderSlokov/Helvilette/issues/17))
+
+* `make e2e` no longer hardcodes a machine-specific Go SDK path. The target prepended
+  `/home/stella/sdk/go1.26.1/bin` to `PATH`, which resolved to nothing on any other machine
+  and could silently run the suite under a toolchain that did not match `go.mod`. Ginkgo is
+  now invoked via `go run github.com/onsi/ginkgo/v2/ginkgo`, which uses the version pinned
+  in `go.mod` and works on any machine with a Go toolchain.
+  ([#18](https://github.com/AlexanderSlokov/Helvilette/issues/18))
 
 * Unrecognised keys in the agent config file are now rejected at startup instead of being
   silently ignored. A misspelled key previously left the agent quietly running on defaults —

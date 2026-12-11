@@ -1,5 +1,7 @@
 # Helvilette - Declarative Continuous Delivery for Ansible Playbooks.
 
+> **Status: under overhaul.** Per [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent is being rebuilt to run on its own: it pulls the playbook repository, checks first, applies when allowed, and keeps its own records, with no control plane required. That work comes first. Othela (the control plane) stays in the tree but is frozen. Rolling updates and other multi-node deployment strategies will be coordinated by Othela later, once a real team needs them. The Architecture, Bootstrap and Getting Started sections below still describe the design from before ADR-0008. See [BACKLOG.md](BACKLOG.md) for the roadmap.
+
 Helvilette is a declarative GitOps continuous delivery tool for Ansible that uses **your** Ansible Playbooks to manage desired state on a fleet of nodes. It is designed to be a lightweight and flexible alternative to deploying Ansible configurations via GitOps pull-based model at scale, or at edge.
 
 ## Why Helvilette?
@@ -152,7 +154,7 @@ Helvilette uses a declarative manifest (placed inside your Ansible playbook repo
 For example:
 
 ```yaml
-apiVersion: helvilette.io/v1alpha1
+apiVersion: helvilette.naughtian.org/v1alpha1
 kind: PlaybookDeployment
 metadata:
   name: "my-company-edge-proxy-fleet"
@@ -180,7 +182,7 @@ Agents with matching labels (e.g., `role=edge-proxy`) will automatically pull an
 The manifest is validated on load: `apiVersion` and `kind` must match exactly, and a manifest
 missing `metadata.name`, `spec.repo`, `spec.playbook`, or a usable `spec.nodeGroups` entry is
 rejected with an error naming the offending field. A rejected manifest is logged and its playbook
-is never dispatched, rather than quietly matching no node. The `helvilette.io` group and the
+is never dispatched, rather than quietly matching no node. The `helvilette.naughtian.org` group and the
 `v1alpha1` level follow Kubernetes API group conventions — see
 [ADR-0002](docs/informations/ADRs/ADR-0002.md).
 
@@ -193,7 +195,7 @@ Probes.
 The Agent supports K8s-style configuration with the following priority: **CLI flags > YAML config > Environment variables > Defaults**.
 
 Note that the config file outranks environment variables, matching k3s. The file is an explicit,
-version-controlled artifact, so what you read there is what the agent runs — an ambient `OTHELA_URL`
+version-controlled artifact, so what you read there is what the agent runs — an ambient `REPO_URL`
 inherited from a systemd unit or container environment will not silently override it. See
 [ADR-0001](docs/informations/ADRs/ADR-0001.md) for the reasoning.
 
@@ -201,7 +203,8 @@ inherited from a systemd unit or container environment will not silently overrid
 
 ```bash
 ./bin/agent \
-  --othela-url=http://othela-server:8080/api/v1 \
+  --repo-url=https://git.example.com/org/playbooks.git \
+  --branch=main \
   --node-id=node-01 \
   --poll-interval=5s \
   --labels="role=edge-proxy,env=production"
@@ -210,7 +213,8 @@ inherited from a systemd unit or container environment will not silently overrid
 **Using environment variables:**
 
 ```bash
-export OTHELA_URL=http://othela-server:8080/api/v1
+export REPO_URL=https://git.example.com/org/playbooks.git
+export REPO_BRANCH=main
 export NODE_ID=node-01
 export POLL_INTERVAL=5s
 export AGENT_LABELS=role=edge-proxy,env=production
@@ -221,7 +225,8 @@ export AGENT_LABELS=role=edge-proxy,env=production
 
 ```yaml
 # /var/lib/helvilette/agent.yaml
-othelaURL: "http://othela-server:8080/api/v1"
+repoURL: "https://git.example.com/org/playbooks.git"
+branch: "main"          # optional; empty means the remote's default branch
 nodeID: "node-01"
 pollInterval: "5s"
 workspaceDir: "/var/lib/helvilette/workspace"
@@ -232,6 +237,10 @@ labels:
 
 Keys are matched exactly as written above. Unrecognised keys are rejected at startup rather
 than ignored, so a typo surfaces as an error instead of an agent silently running on defaults.
+`othelaURL`, `OTHELA_URL` and `--othela-url` were removed by
+[ADR-0008](docs/informations/ADRs/ADR-0008.md): the agent no longer talks to Othela, and a config
+that still sets them is rejected. `repoURL` is required; without it the agent refuses to start and
+says how to set it. An invalid `pollInterval` is an error from every source, naming the source.
 
 And then, start the agent with config file:
 
@@ -247,12 +256,13 @@ config file in CI:
 
 ```console
 $ ./bin/agent --config=/var/lib/helvilette/agent.yaml --print-config
-othelaURL    = http://othela-server:8080/api/v1  source=config-file
-nodeID       = node-01                           source=config-file
-pollInterval = 5s                                source=default
-workspaceDir = /var/lib/helvilette/workspace     source=config-file
-labels.owner = sre                               source=env(AGENT_LABELS)
-labels.role  = edge-proxy                        source=config-file
+repoURL      = https://git.example.com/org/playbooks.git  source=config-file
+branch       = main                                       source=config-file
+nodeID       = node-01                                    source=config-file
+pollInterval = 5s                                         source=default
+workspaceDir = /var/lib/helvilette/workspace              source=config-file
+labels.owner = sre                                        source=env(AGENT_LABELS)
+labels.role  = edge-proxy                                 source=config-file
 ```
 
 The agent logs the same information at startup under the message `effective configuration`, so a
@@ -268,12 +278,22 @@ and logs a warning, since any static default makes every affected node register 
 
 ### Expected Workflow
 
-1. **Agent** starts and registers with Othela (sends its `nodeId` + `labels`).
-2. **Agent** enters a polling loop, asking Othela for work at the configured interval.
-3. **Othela** matches the agent's labels against `nodeSelector` rules in `helvilette.yml` and returns a Job with a Git repo reference + `extra_vars`.
-4. **Agent** clones/pulls the playbook repository to its local workspace.
-5. **Agent** runs `ansible-playbook` with `ANSIBLE_STDOUT_CALLBACK=json` and any configured `extra_vars`.
-6. **Agent** captures the structured JSON output and reports the result back to Othela.
+Since [ADR-0008](docs/informations/ADRs/ADR-0008.md) the agent works alone, like `ansible-pull`.
+Every `pollInterval`:
+
+1. **Agent** pulls `repoURL` at `branch` into `<workspaceDir>/checkout`.
+2. If the commit already ran, whatever its result, it stops here until the next commit.
+3. **Agent** reads `helvilette.yml` (`v1alpha2`, [ADR-0009](docs/informations/ADRs/ADR-0009.md)) from
+   the repository root and selects every playbook with a `nodeGroup` matching its labels.
+4. **Agent** runs them in file order with `ansible-playbook`, passing the matched group's
+   `extra_vars` and `vault-password-file`. A playbook with `apply: auto` changes the machine; any
+   other playbook runs with `--check --diff` and changes nothing. The first failure stops the rest.
+5. **Agent** writes the outcome to `<workspaceDir>/last_run_summary.json`, and each playbook's
+   Ansible output to `<workspaceDir>/runs/<name>.json`. Nothing is sent anywhere.
+
+A run cut off by a crash or a power loss is marked `Failed (Interrupted)` at the next start, and the
+same commit runs again from the beginning. A repository without a root `helvilette.yml` runs
+nothing yet; the `ansible-pull`-style fallback to `<hostname>.yml` is the next step in the backlog.
 
 ## Development Setup
 
@@ -289,44 +309,60 @@ Start the server listening on port 8080:
 cd /mnt/e/Helvilette
 /usr/local/go/bin/go run ./cmd/othela \
   --port=8080 \
-  --playbook-dir=helvilette/othela/data/playbooks \
+  --fleet-repo=https://git.example.com/org/fleet.git \
+  --fleet-branch=main \
+  --fleet-sync-interval=1m \
   --state-dir=./data/othela \
   --log-level=info
 ```
 
-Othela separates its two directories, and never writes into the playbook one:
+Othela does not read playbooks from a directory you mount. It clones the fleet
+repository itself and re-reads it on a timer:
 
-| Flag | Contents | Access | Default |
-| --- | --- | --- | --- |
-| `--playbook-dir` | Playbooks and their `helvilette.yml` | Read-only | `helvilette/othela/data/playbooks` |
-| `--state-dir` | SQLite database and caches | Read-write | `/var/lib/helvilette/othela` |
+| Flag | Meaning | Default |
+| --- | --- | --- |
+| `--fleet-repo` | Git repository holding the `helvilette.yml` manifests. Required. | — |
+| `--fleet-branch` | Branch, tag or commit SHA to track | `main` |
+| `--fleet-sync-interval` | How often to re-read the repository | `1m` |
+| `--state-dir` | Writable state: SQLite database and the fleet cache | `/var/lib/helvilette/othela` |
+| `--log-level` | `debug`, `info`, `warn`, `error` | `info` |
+
+The checkout lives at `<state-dir>/fleet` and belongs to Othela: it is hard-reset
+on every sync, so nothing you edit there survives. Each sync logs the commit it
+resolved to; at `info` a line appears only when that commit moves.
+
+```json
+{"level":"info","component":"othela","fleet_commit":"9f2c...","previous_commit":"04ab...","playbook_count":2,"message":"fleet updated"}
+```
+
+If a manifest is not being dispatched, run with `--log-level=debug`: the loader
+prints every path it examined and why it skipped each one. See
+[ADR-0006](docs/informations/ADRs/ADR-0006.md).
 
 The default `--state-dir` needs root, which is right for a systemd-managed install
 but not for a development run, so the example above points it at a local path.
 Without write access Othela logs a warning and falls back to in-memory storage,
 losing state on restart.
 
-These replace the single `--data-dir` flag, which is removed. See
-[ADR-0003](docs/informations/ADRs/ADR-0003.md).
+`--data-dir` and `--playbook-dir` are both removed; passing either exits with a
+message naming the replacement. See
+[ADR-0003](docs/informations/ADRs/ADR-0003.md) and
+[ADR-0005](docs/informations/ADRs/ADR-0005.md).
 
 #### Terminal 2: Helvilette Agent
 
-Start the agent. It will poll Othela every 5 seconds.
-You can use environment variables, CLI flags, or a config file (Kubelet style).
+Start the agent. It pulls its repository every 5 seconds and does not need Othela. `make
+run-agent` keeps its state in `.agent-workspace/`, because the default under `/var/lib` needs root.
 
 ```bash
-cd /mnt/e/Helvilette
-# Using CLI flags
-/usr/local/go/bin/go run ./cmd/agent --othela-url=http://localhost:8080/api/v1 --node-id=agent-local --poll-interval=5s
+REPO_URL=https://git.example.com/org/playbooks.git AGENT_LABELS=role=edge-proxy make run-agent
 ```
 
 ### Expected Behavior
-1. **Agent** connects to Othela.
-2. **Othela** sends a "Job" containing an Ansible Playbook (Prints "Hello Wunjo!").
-3. **Agent** saves this to its configured workspace directory.
-4. **Agent** runs `ansible-playbook -i "localhost," -c local` with `ANSIBLE_STDOUT_CALLBACK=json`.
-5. **Agent** captures the JSON output and sends it back to Othela.
-6. **Othela** prints the JSON report to the console.
+1. **Agent** pulls `REPO_URL` into `.agent-workspace/checkout`.
+2. **Agent** reads the root `helvilette.yml` and selects the playbooks matching `AGENT_LABELS`.
+3. **Agent** runs each with `ansible-playbook -i "localhost," -c local` and `ANSIBLE_STDOUT_CALLBACK=json`.
+4. **Agent** writes `.agent-workspace/last_run_summary.json` and `.agent-workspace/runs/<name>.json`.
 
 ### Method B: Automated E2E Testing with Ginkgo and Testcontainers (Recommended)
 
@@ -358,25 +394,76 @@ complete in about a second; the E2E suite needs a running stack and takes minute
 ```bash
 make test        # Unit tests: ./cmd/... and ./pkg/... . No Docker required.
 make fmt-check   # Verify gofmt without rewriting files. Same check CI runs.
-make e2e         # End-to-end suite. Requires the stack from `make up`.
+make e2e         # End-to-end suite. Brings the stack up itself; needs Docker.
+make images      # Build the distributable Othela and Agent images.
 ```
 
 `make test` covers `./cmd/...` and `./pkg/...` rather than `./...`, because `./...` pulls in
-the Ginkgo E2E suite, which hangs when no stack is running.
+the Ginkgo E2E suite, which needs a Docker daemon.
+
+### The End-to-End Stack
+
+`e2e.compose.yml` is the only definition of the stack, and both `make up` and `make e2e` run
+it. The suite drives that file rather than declaring its own topology, so the two cannot
+disagree. See [ADR-0007](docs/informations/ADRs/ADR-0007.md).
+
+| Service | What it is |
+| --- | --- |
+| `git-server` | `git daemon` serving three repositories committed into the image at build time: `fleet` (the manifests Othela reads), `nginx-collection` and `baseline` (the playbooks agents run) |
+| `othela` | Ubuntu 24.04 with systemd as PID 1, running `helvilette-othela.service` |
+| `node-1` | Agent node labelled `role=edge-proxy` |
+
+The stack runs one agent node. A second node (`node-2`, `role=baseline`) was scaled down on
+purpose to save resources until Othela coordinates several nodes again, so the `baseline`
+repository is served but no node runs it. To bring it back, re-add the service and list it in
+`agentNodes` in `tests/e2e/compose_test.go`.
+
+The nodes run systemd rather than a foreground process, because managing systemd units is
+what Helvilette does. A container that cannot run `systemctl` cannot exercise it.
+
+```bash
+make up                  # Build and start; blocks until every service is healthy
+make journal             # Follow Helvilette's units on the control plane
+make journal NODE=node-1 # ... or on an agent
+make down                # Stop and remove, including volumes
+```
+
+Per-unit output lives in each node's journal, not in its container log, so `make logs` shows
+the systemd boot transcript while `make journal` shows Helvilette.
+
+### Finding Helvilette on a Running Machine
+
+Under systemd, Helvilette writes to journald as **native journal fields** rather than as a JSON
+line inside one message. So every value it logs is something you can query:
+
+```bash
+journalctl -t 'helvilette*'              # the whole product, without knowing a unit name
+journalctl -u 'helvilette-*'             # same, by unit
+journalctl NODE_ID=node-1                # everything about one node
+journalctl COMPONENT=playbook-loader     # everything one component said
+journalctl JOB_ID=job-abc123 -o json     # one job, with every field
+```
+
+Messages read as prose, so `journalctl -o cat` is legible to a human while `-o json` gives a
+collector every field without a parse stage. Nothing has to be told a log file path: Grafana
+Alloy and Netdata read journald the moment they are installed. See
+[ADR-0007](docs/informations/ADRs/ADR-0007.md).
+
+Run outside systemd — from a terminal, or under a plain container runtime — Helvilette prints
+JSON to stdout instead, and `HELVILETTE_DEV=1` switches that to human-readable console output.
+The choice is automatic, by whether systemd owns the process's stderr; there is no flag.
 
 ### Cleaning Up After E2E Runs
 
-The E2E stack writes runtime state to `tests/e2e/data` and `data/`. To remove it:
-
 ```bash
-make clean-e2e   # Tears down the stack and deletes generated state.
+make clean-e2e   # Tears down the stack and removes the images it built.
 ```
 
-If you ran an older version of the stack, `tests/e2e/data/playbooks/server` may be owned by
-`root` and unreadable, which makes `go vet ./...` and `go list ./...` fail with
-`permission denied` before compiling anything. `make clean-e2e` clears this using a throwaway
-container, so no `sudo` is needed. Current stacks run Othela as your own UID and no longer
-create root-owned files.
+Nothing in the stack writes into the source tree: the fixtures under `tests/fixtures/` are
+baked into the git server image at build time, and runtime state stays in container
+filesystems. Earlier versions bind-mounted state into `tests/e2e/data`, which left
+root-owned directories that made `go vet ./...` fail before compiling anything. That cannot
+happen now.
 
 ## Contributing
 <!-- Template: https://github.com/cncf/project-template/blob/main/CONTRIBUTING.md -->
@@ -418,7 +505,10 @@ Helvilette will be used in a cloud native environment or non cloud-native enviro
 
 ## Resources
 
-[TODO: Add links to other helpful information (roadmap, docs, website, etc.)]
+* Roadmap: [BACKLOG.md](BACKLOG.md)
+* Current direction: [ADR-0008](docs/informations/ADRs/ADR-0008.md), the agent stands alone; Othela is optional and frozen
+* Design doctrine: [Software Design Doctrine Follow the Soviet's Weapons](docs/references/Software%20Design%20Doctrine%20Follow%20the%20Soviet's%20Weapons.md)
+* Architecture decisions: [docs/informations/ADRs/](docs/informations/ADRs/)
 
 ## License
 

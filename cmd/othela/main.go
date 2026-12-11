@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,15 +13,17 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"helvilette/pkg/playbook"
+	"helvilette/pkg/log"
 	"helvilette/pkg/storage"
 )
 
 var (
-	port        int
-	playbookDir string
-	stateDir    string
-	logLevel    string
+	port              int
+	fleetRepo         string
+	fleetBranch       string
+	fleetSyncInterval time.Duration
+	stateDir          string
+	logLevel          string
 )
 
 // The pre-ADR-0003 flag. Intercepted rather than silently ignored: it used to
@@ -30,15 +31,13 @@ var (
 // mapping it onto either replacement would be wrong half the time.
 // See docs/informations/ADRs/ADR-0003.md.
 const (
+	// Removed flags that break existing invocations
 	removedDataDirFlag      = "--data-dir"
 	removedDataDirShorthand = "-d"
+	removedPlaybookDirFlag  = "--playbook-dir"
 )
 
 const (
-	// Read-only playbook input. Relative so a development checkout works from
-	// the repository root without arguments.
-	defaultPlaybookDir = "helvilette/othela/data/playbooks"
-
 	// Writable state. FHS convention for variable state, which the systemd unit
 	// files in BACKLOG 3.5 will need; k3s keeps its SQLite store under the same
 	// scheme at /var/lib/rancher/k3s/server/db/state.db.
@@ -50,17 +49,26 @@ var rootCmd = &cobra.Command{
 	Short: "Control Plane of Helvilette",
 	Long:  `Helvilette Othela is the control plane of Helvilette fleet.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		log.Printf("Starting Helvilette Othela with LogLevel: %s, PlaybookDir: %s, StateDir: %s, Port: %d",
-			logLevel, playbookDir, stateDir, port)
+		log.SetLevel(logLevel)
+		logger := log.WithComponent("othela")
+
+		if fleetRepo == "" {
+			logger.Fatal().Str("flag", "--fleet-repo").Msg("required flag not set")
+		}
+
+		logger.Info().
+			Str("log_level", logLevel).
+			Str("fleet_repo", fleetRepo).
+			Str("state_dir", stateDir).
+			Int("port", port).
+			Msg("starting othela")
 
 		addr := fmt.Sprintf(":%d", port)
 
 		// Track resources that need cleanup on shutdown
 		var closers []io.Closer
 
-		cfg := ServerConfig{
-			DebugMode: logLevel == "debug",
-		}
+		cfg := ServerConfig{}
 
 		// State lives under --state-dir, not in --playbook-dir. Keeping the
 		// database out of the playbook directory is what stops Othela writing
@@ -68,25 +76,27 @@ var rootCmd = &cobra.Command{
 		dbPath := filepath.Join(stateDir, "db", "state.db")
 		sqliteStore, err := storage.NewSQLiteStore(dbPath)
 		if err != nil {
-			log.Printf("[WARN] Could not initialize SQLite at %s: %v", dbPath, err)
-			log.Printf("[WARN] Falling back to in-memory storage")
+			logger.Warn().Err(err).Str("db_path", dbPath).
+				Msg("could not initialize SQLite, falling back to in-memory storage — check directory exists and is writable, or use --state-dir")
 		} else {
-			log.Printf("[STORAGE] SQLite initialized at %s", dbPath)
+			logger.Info().Str("db_path", dbPath).Msg("sqlite initialized")
 			cfg.NodeStore = sqliteStore
 			cfg.ReportStore = sqliteStore
 			closers = append(closers, sqliteStore)
 		}
 
-		// Playbook directory is read-only input. Othela never writes here.
-		loader, err := playbook.NewLoader(playbookDir)
-		if err != nil {
-			log.Printf("[WARN] Could not initialize playbook loader at %s: %v", playbookDir, err)
-			log.Printf("[WARN] Starting without playbook loading")
-		} else {
-			cfg.Loader = loader
-		}
-
 		server := NewServerWithConfig(cfg)
+
+		// Cancelled during drain so the poll loop does not outlive the server.
+		syncCtx, stopFleetSync := context.WithCancel(context.Background())
+		defer stopFleetSync()
+
+		server.StartFleetSync(syncCtx, FleetSyncConfig{
+			Repo:     fleetRepo,
+			Branch:   fleetBranch,
+			CacheDir: filepath.Join(stateDir, "fleet"),
+			Interval: fleetSyncInterval,
+		})
 
 		httpServer := server.NewHTTPServer(addr)
 
@@ -97,45 +107,47 @@ var rootCmd = &cobra.Command{
 		// Start serving in a goroutine
 		errChan := make(chan error, 1)
 		go func() {
-			log.Printf("Helvilette Othela is listening on %s...", addr)
+			logger.Info().Str("addr", addr).Msg("othela listening")
 			errChan <- httpServer.ListenAndServe()
 		}()
 
 		// Block until signal or server error
 		select {
 		case sig := <-sigChan:
-			log.Printf("[SHUTDOWN] Received signal: %v", sig)
+			logger.Info().Str("signal", sig.String()).Msg("received shutdown signal")
 		case err := <-errChan:
-			log.Fatalf("Server failed unexpectedly: %v", err)
+			logger.Fatal().Err(err).Msg("server failed unexpectedly")
 		}
 
 		// Mark server as not ready so readiness probes fail during drain
 		server.SetReady(false)
-		log.Printf("[SHUTDOWN] Marked this Helvilette Othela as not-ready, draining connections...")
+		stopFleetSync()
+		logger.Info().Msg("marked not-ready, draining connections")
 
 		// Give in-flight requests time to complete
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 
 		if err := httpServer.Shutdown(ctx); err != nil {
-			log.Fatalf("[SHUTDOWN] Graceful shutdown failed: %v", err)
+			logger.Fatal().Err(err).Msg("graceful shutdown failed")
 		}
 
 		// Close storage backends (SQLite, etc.)
 		for _, c := range closers {
 			if err := c.Close(); err != nil {
-				log.Printf("[SHUTDOWN] Error closing resource: %v", err)
+				logger.Error().Err(err).Msg("failed to close resource during shutdown")
 			}
 		}
 
-		log.Printf("[SHUTDOWN] Othela stopped gracefully.")
+		logger.Info().Msg("othela stopped gracefully")
 	},
 }
 
 func init() {
 	rootCmd.Flags().IntVarP(&port, "port", "p", 8080, "Port to listen on")
-	rootCmd.Flags().StringVar(&playbookDir, "playbook-dir", defaultPlaybookDir,
-		"Directory to load playbooks from. Read-only; Othela never writes here")
+	rootCmd.Flags().StringVar(&fleetRepo, "fleet-repo", "", "Git repository containing Helvilette manifests (required)")
+	rootCmd.Flags().StringVar(&fleetBranch, "fleet-branch", "main", "Branch of the fleet repository to sync")
+	rootCmd.Flags().DurationVar(&fleetSyncInterval, "fleet-sync-interval", 1*time.Minute, "Interval to sync the fleet repository")
 	rootCmd.Flags().StringVar(&stateDir, "state-dir", defaultStateDir,
 		"Directory for writable state (SQLite database, caches)")
 	rootCmd.Flags().StringVarP(&logLevel, "log-level", "l", "info", "Log level (debug, info, warn, error)")
@@ -151,14 +163,19 @@ func init() {
 //	if err := removedFlagError(os.Args[1:]); err != nil { ... }
 func removedFlagError(args []string) error {
 	for _, arg := range args {
+		if strings.HasPrefix(arg, removedPlaybookDirFlag) {
+			return fmt.Errorf(
+				"%s was removed. Othela now resolves playbooks by Git reference. Use --fleet-repo to specify the Git repository containing manifests.",
+				removedPlaybookDirFlag)
+		}
 		if !isRemovedDataDirArg(arg) {
 			continue
 		}
 		return fmt.Errorf(
 			"%s was removed: it named the playbook directory but also received the SQLite state at "+
-				"{data-dir}/server/db/state.db. Use --playbook-dir for read-only playbooks (default %q) "+
+				"{data-dir}/server/db/state.db. Use --fleet-repo for GitOps manifests "+
 				"and --state-dir for writable state (default %q).",
-			removedDataDirFlag, defaultPlaybookDir, defaultStateDir)
+			removedDataDirFlag, defaultStateDir)
 	}
 	return nil
 }
