@@ -107,7 +107,7 @@ Step 6 returns `1` on the previous code.
 
 ## Decisions recorded
 
-- [ADR-0005](../../../informations/ADRs/ADR-0005.md) — ref resolution, the
+- [ADR-0005](../../../adrs/ADR-0005.md) — ref resolution, the
   disposable cache, and polling without a webhook.
-- [ADR-0006](../../../informations/ADRs/ADR-0006.md) — every skipped path logs,
+- [ADR-0006](../../../adrs/ADR-0006.md) — every skipped path logs,
   and `helvilette.yml` stays the only accepted filename.

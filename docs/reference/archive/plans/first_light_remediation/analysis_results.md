@@ -45,7 +45,7 @@ job's repository, so a job pinned to a branch ran whatever that branch pointed
 at when the Agent first cloned it.
 
 Decision and remedy are recorded in
-[ADR-0005](../../../informations/ADRs/ADR-0005.md). Webhook receiver was
+[ADR-0005](../../../adrs/ADR-0005.md). Webhook receiver was
 considered and deferred: it is an unauthenticated write endpoint on the control
 plane and needs its own auth decision first.
 
@@ -65,7 +65,7 @@ Also found: `helvilette.yaml` and `Helvilette.yml` parse fine but are skipped
 without a word, because the walk matches `helvilette.yml` exactly. That is the
 most likely shape of the original report.
 
-Decision recorded in [ADR-0006](../../../informations/ADRs/ADR-0006.md).
+Decision recorded in [ADR-0006](../../../adrs/ADR-0006.md).
 
 ## Defects found in the same pass
 

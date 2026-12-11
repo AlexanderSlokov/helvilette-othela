@@ -1,484 +1,169 @@
-# Helvilette Othela: Backlog & Roadmap
+# Helvilette Othela Backlog
 
-Roadmap and backlog for maintainers and AI agents working on **Helvilette Othela** (short name: **Othela**, to distinguish this repository from other Helvilette projects).
+Official task plan for maintainers and AI agents working on **Helvilette Othela** (**Othela**).
 
-## Status: architecture realignment (Portainer Edge model, upcoming HIP-0001)
+All tasks derive from [ROADMAP.md](ROADMAP.md) and [HIP-0001](docs/reference/hips/HIP-0001.md).
+Per [AGENTS.md](AGENTS.md), tasks are grouped by the artifact they modify. Each task states its target files, task dependencies, GitHub issue (when one exists), and goal condition.
 
-Removing and freezing the control plane in [ADR-0008](docs/informations/ADRs/ADR-0008.md) was a design mistake.
-Review of bare-metal and edge fleet complexity produced these rules:
-
-- **Use Portainer Edge as the reference model**, not Kubernetes and not pure `ansible-pull`.
-  Kubernetes provides the **reconciliation loop** that Ansible lacks, not a topology to copy.
-  A pure standalone agent fails Day-2 operations (fleet visibility, rollout gates, and group or repository changes without SSH).
-- **Keep the Othela control plane (`cmd/othela`) active.** In Phase 1.5 (before Public Beta), remove the `v0` code (`RegisterNode`, `fleetsync`, `types.Job`) and rebuild it as a thin HTTP API, CLI, and SQLite server. It stores only **Inventory**, **Assignment**, and **Status**, and does not clone Git.
-- **Keep the Othela Agent (`cmd/agent`) autonomous (MiG-21 fail-open).** Bootstrap once with `{serverURL, enrollToken}`, check in through one `POST /v1/checkin` endpoint, cache assignment, state, and `halt` on disk, and continue to run when the control plane is unreachable.
-- **Enforce two-layer trust.** The control plane manages identity, assignments, and brakes (`proceed`, `wait`, `halt`). To run `apply: auto` as root, the Git commit must pass signature verification (`allowedSigners` on the node).
-- **Verify essential complexity.** Every protocol and state-machine milestone must pass formal verification (such as TLA+ for sticky halt, server loss, and crash recovery), automated contract + systemd E2E + fault-injection tests, and real-VM tests.
-- Sources: the [roadmap](docs/references/Helvilette_revedict.md) and upcoming `HIP-0001` (the previous design doctrine was removed for rewrite).
-- The previous backlog is archived in [backlog_v0_othela_first.md](docs/references/plans/backlog_v0_othela_first.md). A `(was x.y)` tag points to its section number.
-
-Phase 0 and Phase 1 finish the core agent safety path. Phase 1.5 delivers the thin Portainer-Edge control plane before Phase 2 (Public Beta).
+Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archive/plans/backlog_v0_othela_first.md).
 
 ---
 
-## Next session
+## Artifact Group 1: Formal Verification (`specs/`) — Target `v0.2.0-spec`
 
-Handoff between the owner and the AI agent, so a new session starts here instead
-of re-reading the history. Update this section at the end of every session.
-
-### Last session (2026-10-15)
-
-- Doctrine and roadmap aligned with ADR-0008; Doctrine reworded to absorb
-  Kubernetes selectively (topology no, file format and state logic yes).
-- #43 items 1, 2 and 6 done; ADR-0009 written and `v1alpha2` implemented.
-  The agent pulls `repoURL` itself, reads the root `helvilette.yml`, runs
-  matching playbooks in order, and never talks to the control plane.
-- `pkg/git` now clones again when the requested URL differs from the
-  checkout's.
-- Comments and operator messages rewritten after the owner's review: no
-  ADR, issue or BACKLOG references; reasons stated in place. Rule recorded
-  in AGENTS.md. Old code still to sweep: see "Open technical debt".
-- Verified by hand on the e2e stack, with the control plane stopped: first run applied
-  nginx; a pushed commit ran about 2 s later; `kill -9` mid-run was detected
-  after systemd's restart and the commit ran again to Success.
-- Branches stack, each pushed, none merged, no PR by the owner's choice:
-  `docs/adr-0008-standalone-agent` → `fix/43-agent-state-on-disk` →
-  `docs/adr-0009-manifest-v1alpha2` → `feat/43-agent-reads-own-repo`.
-  The last was created with `gh issue develop 43` and is linked to #43.
-
-### Next
-
-Each step is one branch, created with `gh issue develop 43 --base <previous
-branch>` so it links to the issue, with tests and a green `make e2e` before
-moving on.
-
-1. Ask the owner what the `ansible-pull` scouting found. It may change the
-   order below, or answer whether the agent calls `ansible-pull` itself.
-2. Check before apply (#43 item 3): `apply: auto` runs `--check --diff`
-   first and applies only if it passes; `plan` already stops at the check.
-   The record says which mode ran. Today `auto` applies directly, in
-   `ansibleRunner.args`, `cmd/agent/executor.go`.
-3. Small fixes seen in the manual run:
-   - `pkg/git` logs "fleet cache cloned", wording from when only the control plane used
-     it. Say "repository cloned".
-   - A re-run after an interruption overwrites `last_run_summary.json`, so
-     the `Failed (Interrupted)` record survives only in the journal. Keep it,
-     for example as a field on the next record, until the run record format
-     v1 exists.
-4. Fallback without `helvilette.yml`: `<fqdn>.yml`, `<hostname>.yml`,
-   `local.yml`, plan mode. The hook is the `os.IsNotExist` branch in
-   `Agent.selectPlaybooks`, `cmd/agent/cycle.go`.
-5. SSH commit signing with at least two allowed signers (#43 item 4). Adds
-   `allowedSigners` to `configSettings`.
-6. Pinned Ansible and the compatibility matrix (#43 item 5). Needs a short
-   design talk with the owner first: venv, tarball or image.
-7. ~~Mark the Othela control plane as frozen in `cmd/othela` help text and package docs.~~ Superseded by the Portainer Edge realignment (upcoming HIP-0001).
-8. Write and ratify `HIP-0001` (Portainer Edge model + 2-layer trust + 3-tier verification & TLA+ state invariants) before implementing Phase 1.5.
-
-### Waiting on the owner
-
-- The `ansible-pull` scouting (Phase 0), started 2026-10-15 on the owner's
-  machines. Its result closes the open question about the agent's engine.
-  Do not claim advantages over `ansible-pull` beyond probes with
-  remediation, on-disk run records, and halt with a reason until then.
+### `TASK-SPEC-01`: Formal verification of the Agent ↔ Control Plane state machine
+- **Status:** `[ ]` Pending (waiting on owner's verification harness setup)
+- **Files:** `specs/` (formal model and configuration files for the HIP-0001 checkin/halt/crash protocol)
+- **Depends on:** [HIP-0001](docs/reference/hips/HIP-0001.md) (approved)
+- **Issue:** None
+- **Goal condition:** Automated model checker verifies four invariants with zero counterexamples across arbitrary server outages, network timeouts, and `kill -9` agent restarts:
+  1. `StickyHaltInvariant`: When `halt.json` is active on disk, no playbook executes even if the control plane goes offline or the agent restarts.
+  2. `TwoLayerTrustInvariant`: No playbook with `apply: auto` executes on an unsigned Git commit regardless of control plane assignment.
+  3. `CrashRecoveryInvariant`: An `InProgress` run interrupted by a crash records `Failed (Interrupted)` and re-runs from the start without silently advancing `lastCommit`.
+  4. `MiG21Autonomy`: When the control plane is offline and `halt.json` is absent, an agent with a cached assignment converges to a new signed commit.
 
 ---
 
-## Phase 0: Separate the agent from the control plane
+## Artifact Group 2: Git & Shared Types (`pkg/git`, `pkg/types`) — Target `v0.3.0` & `v0.4.0`
 
-Exit: the agent runs one full cycle on its own (pull git, check, apply, write
-the record), with the control plane stopped.
+### `TASK-GIT-01`: Fix repository clone log message and clean untracked checkout files
+- **Status:** `[ ]` Pending
+- **Files:** `pkg/git/clone.go`, `pkg/git/clone_test.go`
+- **Depends on:** None
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** `EnsureRepo` logs `"repository cloned"` instead of `"fleet cache cloned"`, removes untracked files on reset so a deleted `helvilette.yml` cannot persist, and passes `go test -race ./pkg/git/...`.
 
-- [x] ADR-0008 "The agent stands alone; Othela is optional and frozen" (partially superseded by upcoming HIP-0001: control plane is no longer frozen).
-- [ ] Write `HIP-0001`: Portainer Edge model for Helvilette Othela (thin Inventory + Assignment + Status server, MiG-21 agent autonomy, 2-layer trust, formal TLA+ + 3-tier verification gates).
-- [ ] Fix the Law 0 violations in issue #43:
-  - [x] Remove `RegisterNode`, `Poll` and `SendReport` from the agent's run
-        path. The agent reads `helvilette.yml` from its own checkout.
-  - [x] Remove `--othela-url`, `OTHELA_URL` and `othelaURL` outright, with no
-        deprecation period: nobody uses them yet. No "standalone" flag either;
-        standalone is the only mode (ADR-0008 D1). Update the README agent
-        config table, `helvilette-agent.service`, and drop the agent node's
-        `depends_on: othela` in `e2e.compose.yml`.
-  - [x] Default workspace to `/var/lib/helvilette/agent`, not `/tmp`.
-  - [ ] Run `--check --diff` before every apply.
-  - [x] Write `extra_vars` outside the checkout, atomically, and return the
-        error. `last_run_summary.json` is written atomically too.
-- [x] Repo URL and branch go in `agent.yaml`, layered as in ADR-0001, like
-      `ansible-pull -U -C`. (ADR-0008 D2)
-- [ ] Signing keys (`allowedSigners`) in `agent.yaml`. (ADR-0008 D9)
-- [x] Playbook selection from the root `helvilette.yml`. (ADR-0008 D2)
-- [ ] Fallback without it: `<fqdn>.yml`, `<hostname>.yml`, `local.yml`, plan
-      mode. (ADR-0009 D7, was 3.14)
-- [x] ADR for the manifest schema after `spec.repo` loses its role:
-      ADR-0009, `v1alpha2`. (ADR-0008 D3)
-- [x] Implement `v1alpha2` in `pkg/manifest` alongside `v1alpha1`, which
-      the control plane keeps reading. `ParseRepoManifest`, `DecodeRepoManifest`,
-      `ValidateRepoManifest`, `SelectPlaybooks`. `spec.playbooks` list, `apply` defaulting to
-      `plan`, paths confined to the repository, `probes` rejected as not yet
-      supported, removed fields rejected with a pointer to what replaced them.
-      (ADR-0009)
-- [x] Rewrite the e2e fixtures to a root `helvilette.yml` in each playbook
-      repository. Done for `nginx-collection`; `baseline` has no node since
-      `node-2` was scaled down. (ADR-0009)
-- [x] Rewrite `tests/e2e/gitops_test.go` for the standalone agent, including
-      a spec that runs a commit with the control plane stopped. The remaining control plane
-      specs are grouped under "Othela, frozen".
+### `TASK-GIT-02`: SSH commit signature verification helper
+- **Status:** `[ ]` Pending
+- **Files:** `pkg/git/verify.go`, `pkg/git/verify_test.go`
+- **Depends on:** None
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** `VerifyCommitSSH(repoDir, allowedSignersFile string)` counts non-comment signer entries (rejecting files with fewer than 2 keys) and verifies `HEAD` using `git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=<path> verify-commit HEAD`. Unit tests cover valid signature, untrusted key, unsigned commit, and fewer than 2 allowed signers.
 
-### Scout ansible-pull
+### `TASK-TYPES-01`: Preserve interrupted run record in `NodeStatus`
+- **Status:** `[ ]` Pending
+- **Files:** `pkg/types/types.go`
+- **Depends on:** None
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** `types.NodeStatus` includes `AnsibleVersion string` (`json:"ansible_version,omitempty"`) and `PreviousInterrupted *NodeStatus` (`json:"previous_interrupted,omitempty"`) so re-running after a crash does not erase the `Failed (Interrupted)` record.
 
-`ansible-pull` is the nearest rival and the floor: the agent must do at least
-what it does.
-
-- [ ] Run `ansible-pull` from a systemd timer on 2-3 VMs, with a real playbook
-      repository, for at least one week.
-- [ ] Try `--sleep`, `--only-if-changed`, `--check`, `--checkout`,
-      `--verify-commit`, and its `<hostname>.yml` / `local.yml` selection.
-      Check that `--verify-commit` accepts SSH signatures. (ADR-0008 D9)
-- [ ] Break it on purpose: network loss mid-run, power cut, broken playbook,
-      two overlapping runs. Record how it reacts and what trace it leaves.
-- [ ] Write the comparison table: feature, `ansible-pull` has it or not, how
-      Othela handles it. Mark each row reuse, wrap or write.
-- [ ] Decide whether the agent calls `ansible-pull` as its engine or only
-      follows its design. (ADR-0008 D2 open question)
+### `TASK-TYPES-02`: Replace `types.Job` with HIP-0001 enrollment and checkin wire types
+- **Status:** `[ ]` Pending
+- **Files:** `pkg/types/types.go`
+- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-01`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Remove `types.Job`; define `Directive` (`proceed`, `wait`, `halt`), `EnrollRequest`, `EnrollResponse`, `CheckinRequest`, and `CheckinResponse` matching HIP-0001 Section 3.2.
 
 ---
 
-## Phase 1: Agent 1.0
+## Artifact Group 3: Othela Agent (`cmd/agent`, `build/agent`) — Target `v0.3.0` & `v0.4.0`
 
-An `ansible-pull` upgraded with care: pulls by itself, checks against the
-playbook, applies only when allowed, records everything, runs alone.
+### `TASK-AGENT-01`: Run `--check --diff` before every `apply: auto` playbook
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/executor.go`, `cmd/agent/executor_test.go`, `cmd/agent/cycle_test.go`
+- **Depends on:** None
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** When `mode == manifest.ApplyAuto`, `ansibleRunner.Run` executes `--check --diff` first and runs the mutating apply pass only if check exits 0. On check failure, the host is untouched, check output is saved to `<workspace>/runs/<name>.json`, and unit tests verify both passes.
 
-### Mechanism
+### `TASK-AGENT-02`: Keep interrupted run evidence across crash recovery
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/agent.go`, `cmd/agent/cycle.go`, `cmd/agent/agent_test.go`
+- **Depends on:** `TASK-TYPES-01`
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** When `recoverInterruptedRun` detects `InProgress`, the subsequent recovery run attaches the `Failed (Interrupted)` snapshot to `NodeStatus.PreviousInterrupted` in `last_run_summary.json`.
 
-- [ ] Long-running daemon under systemd, `Restart=always`. All state that
-      matters on disk, written atomically. (ADR-0008 D4, was 3.5)
-- [ ] Poll git with a random splay so a fleet does not pull at once. (was 3.6)
-- [ ] Three triggers: new commit, periodic resync (`--check --diff`), manual
-      operator trigger. (was 3.6, 3.12 `sync now`)
-- [ ] Accept only commits signed with an SSH key from the allowed-signers list
-      in `agent.yaml`. Reject the rest, keep the last verified commit, record
-      the rejected SHA. (ADR-0008 D9)
-- [ ] Refuse to start with fewer than two allowed signers (daily key plus
-      offline key), with a four-point error message. (ADR-0008 D9)
-- [ ] Document key rotation: removing a stolen key from every node through
-      SSH or push-mode `ansible-playbook`. (ADR-0008 D9)
-- [ ] `helvilette.yml` says per playbook: auto-apply, or plan only.
-- [ ] Warn when the share of tasks that cannot run in check mode exceeds a
-      threshold. The override is a line in `helvilette.yml`, so it is signed
-      too. (was 3.11)
-- [ ] Lock against two overlapping runs.
-- [ ] Interrupted run: detect, record, re-run from the start. (ADR-0008 D5,
-      replaces was 3.10 at-most-once)
-- [ ] Every run has a unique ID, written to disk before execution. (was 3.10)
-- [ ] A playbook that cuts the network must not lose the run result. The
-      record is on disk, so it survives. (was 3.10, 7.1)
-- [ ] Ansible fact cache with a TTL shorter than the resync interval. (was 3.6)
-- [ ] Secrets from Kallisto through Ansible's built-in Vault lookup. Keep
-      `vault-password-file` for `ansible-vault`. (was 4.6)
-- [ ] Enable `yaml.Decoder.KnownFields(true)` once the schema covers probes.
-      (was 3.7)
-- [ ] A repository with `helvilette.yml` still runs with plain
-      `ansible-playbook`. (was 3.14)
+### `TASK-AGENT-03`: Sticky local `halt.json` and `agent halt` / `agent resume` subcommands
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/halt.go`, `cmd/agent/halt_test.go`, `cmd/agent/cycle.go`, `cmd/agent/main.go`
+- **Depends on:** `TASK-SPEC-01`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** `agent halt --category=<maintenance|incident|infra|experiment|other> --reason=<text>` writes `<workspace>/halt.json` atomically (`0600`); `agent resume` removes it. While `halt.json` exists, `runCycle()` logs a `WARN` entry to journald naming the reason and timestamp and executes no playbooks.
 
-### Safeguards
+### `TASK-AGENT-04`: Enforce SSH commit signing for `apply: auto`
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/config.go`, `cmd/agent/config_layers.go`, `cmd/agent/config_test.go`, `cmd/agent/cycle.go`, `cmd/agent/cycle_test.go`
+- **Depends on:** `TASK-GIT-02`
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** Add `allowedSignersFile` (`ALLOWED_SIGNERS_FILE` / `--allowed-signers-file`). Before running any `apply: auto` selection, verify the commit with `pkg/git.VerifyCommitSSH`. Reject unsigned/untrusted commits or signer files with `< 2` keys, keep previous host state, and record the rejected SHA and reason in `last_run_summary.json`.
 
-- [ ] Marker line on every file the agent manages, following the
-      `ansible_managed` convention: managed by Helvilette Othela, which playbook, halt
-      before editing by hand.
-- [ ] Login banner: this machine's state is held by Helvilette Othela, how many files
-      and services, last run, halt state.
-- [ ] Record `shell` and `command` tasks as "effect cannot be known", and never
-      hide them. (was 3.8 `?`)
-- [ ] `helvilette halt --reason` with a reason catalogue: planned maintenance,
-      incident firefighting, infrastructure or power incident, experiment,
-      other (note required). `helvilette resume` lifts it. (was 3.12 `pause`)
-- [ ] A halt never expires. Each cycle writes a syslog warning; the login
-      banner shows how long, why and by whom.
-- [ ] Destructive-task heuristic (`rm`, `dd`, `mkfs` and similar) flags tasks in
-      `plan`. (was 3.11)
+### `TASK-AGENT-05`: Fallback playbook selection without `helvilette.yml` and pinned Ansible version reporting
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/cycle.go`, `cmd/agent/cycle_test.go`, `cmd/agent/executor.go`, `build/agent/Dockerfile`
+- **Depends on:** `TASK-TYPES-01`
+- **Issue:** [#43](https://github.com/AlexanderSlokov/helvilette-othela/issues/43)
+- **Goal condition:** When root `helvilette.yml` does not exist, select the first existing file among `<fqdn>.yml`, `<hostname>.yml`, and `local.yml` in `plan` (`--check --diff`) mode. Pin the Ansible version in `build/agent/Dockerfile` and populate `NodeStatus.AnsibleVersion` on every run.
 
-### Health probes and remediation
-
-Core feature, opt-in per service in `helvilette.yml` with a reason. (ADR-0008
-D7)
-
-- [ ] Parse a `probes` section in `helvilette.yml`. (was 3.7)
-- [ ] Liveness probes for systemd services: HTTP GET, TCP socket, exec.
-      (was 3.7)
-- [ ] Probes run on their own schedule, independent of the Ansible cycle.
-      (was 3.7)
-- [ ] Remediation playbook runs once, then halts if it fails. Requires opt-in
-      per service with a reason, and a passing check run first. (was 3.7)
-- [ ] Back off when remediation fails; never loop. (was 3.7
-      RestartFailureBackOff)
-- [ ] Every remediation run goes into the run record and the journal.
-
-### Commands on the node
-
-Admin commands, all local, all readable with the control plane absent. No `apply`: the
-rescue tool is `ansible-playbook`.
-
-- [ ] `status`: last run, commit, result, halt state, interrupted run if any.
-      Answers known, known but stale, unknown. (was 3.5, 3.10, 3.12, #22)
-- [ ] `plan`: check run, with N of M tasks predictable and the list of the
-      rest. (was 3.11 preview)
-- [ ] `config`: effective configuration with the source of each value, like
-      `nginx -T`. Extends `--print-config` from ADR-0001.
-- [ ] `explain <playbook>`: why this playbook applies, or not, to this node,
-      which commit, who signed it, how to roll back. (was 3.12 `why`)
-- [ ] `footprint`: files, units and packages the agent holds, from real runs.
-      `shell` and `command` tasks listed as unknown.
-- [ ] `halt --reason`, `resume`. See Safeguards.
-- [ ] `logs <run>` with three views: summary (default), `--tasks`, `--json`.
-      Failing tasks unfold automatically. (was 3.8)
-- [ ] `uninstall`: remove the agent, leave managed services running.
-      (was 3.12)
-
-### Records and logs
-
-- [ ] Run record format v1 with a version field. Fields only get added. Ships
-      with an upgrade path for the record and `agent.yaml`.
-- [ ] Ansible callback plugin emitting JSON lines per task. (was 3.8)
-- [ ] JSON schema for the record and the task lines. (was 3.8)
-- [ ] Translate module results into machine changes: file path, unit name,
-      package version. (was 3.8)
-- [ ] Human summary in `+ - ~ ?` form. On failure, unfold the failing task and
-      a few before it. (was 3.8)
-- [ ] One-line run summary to journald per run. Alloy or a similar tool ships
-      logs; the agent never does. (was 3.8)
-- [ ] No warnings or errors for configuration fields left unset. (was 3.8)
-- [ ] Every error states four things: what failed, where, what the agent did
-      and did not do, what to do next. Automated tests assert it.
-      (was 3.13, 7.1)
-- [ ] Every record carries the Ansible version that ran. (ADR-0008 D6)
-- [ ] Previous check results are kept for display only. (was 3.6)
-
-### Packaging
-
-- [ ] One Go binary for the agent.
-- [ ] Pinned Ansible shipped with it. Operators can bring their own if it meets
-      the pinned version. (ADR-0008 D6, issue #43)
-- [ ] Publish an Ansible compatibility matrix: the lowest and highest
-      major.minor versions Othela is tested with. CI runs the suite against
-      each end. (ADR-0008 D6)
-- [ ] Production systemd unit for the agent. (was 3.5)
-- [ ] Install with one line in cloud-init, or bake with Packer.
-- [ ] Bash install script, non-interactive via `INSTALL_HELVILETTE_*`, and an
-      Ansible bootstrap playbook. (was 4.3)
-- [ ] CI test: uninstall leaves no agent and managed services keep running.
-      (was 4.3)
-
-### SQLite-style test suite
-
-The test suite is the permanent mud test. Each row is a required behaviour.
-
-| Extreme condition | Required behaviour |
-| --- | --- |
-| `kill -9` during apply | Next run detects the interrupted run, records it, re-runs from the start |
-| Power loss during apply | Same; no state file corrupted |
-| Disk full | Stop, say why, never overwrite an old record |
-| Git server unreachable | Keep applied state, keep fixing drift against the last verified commit |
-| Kallisto unreachable | Skip tasks that need secrets, name each skipped task |
-| Commit with a bad signature | Reject, keep the old commit, name the rejected commit |
-| Corrupted checkout | Detect, re-clone, record it |
-| Clock skew | Record order unaffected; skew recorded |
-| New commit arrives mid-run | Finish the current commit; the new one runs next cycle |
-
-- [ ] One test per row.
-- [ ] Validate behaviour after systemd restart, stop and reload. (was 3.5)
-- [ ] `journalctl -u helvilette-agent` alone is enough to diagnose a run.
-      (was 3.5)
-
-### Exit gates
-
-| Test | Pass condition |
-| --- | --- |
-| Homelab | The author runs the agent on their own infrastructure |
-| Mud test | A test fleet is broken at random (`sshd_config`, deleted users, downgraded packages, stopped services); the agent detects and restores every machine, with no error |
-| Concorde | 74 minutes of high load with a hot-fix commit pushed midway; no error, no crash, no flapping (was 7.2) |
+### `TASK-AGENT-06`: Edge enrollment, `/v1/checkin` client, and MiG-21 fail-open disk cache
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/agent/checkin.go`, `cmd/agent/checkin_test.go`, `cmd/agent/config.go`, `cmd/agent/config_layers.go`, `cmd/agent/cycle.go`
+- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-02`, `TASK-AGENT-03`, `TASK-CP-02`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Add `serverURL` and `enrollToken` to `configSettings`; accept either `repoURL`, `serverURL`, or cached `<workspace>/assignment_cache.json` at startup. Enroll once when `node_credentials.json` is absent; call `POST /v1/checkin` with a `5s` timeout each cycle; persist `halt` directives to `halt.json`; fail open to `assignment_cache.json` on timeout or 5xx error.
 
 ---
 
-## Phase 1.5: Thin Control Plane (Portainer Edge model, HIP-0001)
+## Artifact Group 4: Storage Layer (`pkg/storage`) — Target `v0.4.0`
 
-Goal: provide Day-2 fleet visibility, group-to-repository assignment, rollout gates, and central halt without copying Kubernetes or breaking agent autonomy.
-
-### Formal and 3-Tier Verification (mandatory gate)
-
-- [ ] Write a TLA+ specification for the Agent and Control Plane state machine:
-      `checkin` fail-open operation, sticky `halt` on disk during server loss,
-      and crash (`kill -9`) recovery during apply.
-- [ ] PR gate: run unit tests, contract tests, and systemd E2E tests (`make e2e`).
-- [ ] Milestone gate: run fault-injection tests (stop control plane during rollout,
-      `kill -9` agent during apply, stop server after it sends `halt`).
-- [ ] Phase gate: test on 2 to 3 real VMs and operate only with `journalctl` and the CLI.
-
-### Control Plane (`cmd/othela`) — Remove `v0` and Rebuild Thin
-
-- [ ] Remove `v0` components from `cmd/othela`: blocking `RegisterNode` loop,
-      `fleetsync` and `--fleet-repo`, `go-git` on the server, `v1alpha1`
-      manifest loading, and imperative `types.Job` dispatch.
-- [ ] Implement one thin agent endpoint: `POST /v1/checkin`. The agent sends
-      `node_id`, `labels`, `current_sha`, `target_sha`, `last_run_summary`, and
-      `halt_state`. The server returns assigned `repoURL` and `branch` plus
-      `{proceed | wait | halt, reason}`.
-- [ ] Store **Inventory** (enrolled nodes, groups, labels, heartbeats),
-      **Assignment** (group-to-repository mapping, rollout gate), and **Status**
-      (latest run summaries) in SQLite. Expose them through the HTTP API and CLI
-      (`GET /v1/nodes`, `POST /v1/fleet/halt`, and group assignment commands).
-- [ ] Add one-time `{serverURL, enrollToken}` node enrollment so Day-2 changes
-      do not require SSH or Ansible.
-- [ ] Enforce two-layer trust: the control plane manages identity, assignments,
-      and brakes; `apply: auto` still requires valid Git commit signatures
-      (`allowedSigners` on the node).
-
-### Agent (`cmd/agent`) — Edge Autonomy
-
-- [ ] Add optional `controlPlaneURL` and enrollment credentials. Run
-      `POST /v1/checkin` with a short timeout, and fall back to the cached disk
-      assignment if the control plane is unreachable.
-- [ ] Write received `halt` state atomically to disk so a server crash never
-      removes a halt.
+### `TASK-STORE-01`: Extend `SQLiteStore` and `MemoryStore` for Inventory, Assignment, and Token Hashes
+- **Status:** `[ ]` Pending
+- **Files:** `pkg/storage/storage.go`, `pkg/storage/sqlite.go`, `pkg/storage/sqlite_test.go`, `pkg/storage/memory.go`, `pkg/storage/memory_test.go`
+- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-02`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Add SQLite tables and store methods for `enroll_tokens` (SHA-256 hash, target group, usage audit), `groups` (`group_name`, `repo_url`, `branch`, `max_concurrent`, `halted`, `halt_reason`), and node token hashes/halt state on `nodes`. Plaintext tokens are never persisted. All unit tests pass with `-race`.
 
 ---
 
-## Phase 2: Public beta
+## Artifact Group 5: Othela Control Plane & Unused `v0` Packages (`cmd/othela`, `pkg/playbook`, `pkg/manifest`) — Target `v0.4.0`
 
-Goal: an operator who does not know the author installs, uses and fixes
-Othela alone.
+### `TASK-CP-01`: Delete `v0` fleet-sync, `pkg/playbook`, and `v1alpha1` server matching code
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/othela/fleetsync.go` (delete), `cmd/othela/fleetsync_test.go` (delete), `pkg/playbook/*` (delete), `pkg/manifest/parser.go` (delete if unused), `pkg/manifest/validation.go` (delete if unused), `tests/fixtures/fleet/*` (delete)
+- **Depends on:** `TASK-STORE-01`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Control plane has zero dependency on `pkg/git` or `go-git`, `--fleet-repo` / `--fleet-branch` / `--fleet-sync-interval` are removed, and `v1alpha2` remains the single manifest parser in `pkg/manifest`.
 
-- [ ] Reference cards: every key in `helvilette.yml` with syntax, default and
-      context, like NGINX directive docs.
-- [ ] One-page quickstart: "You have an Ansible repo? Good."
-- [ ] Rewrite README Architecture and Bootstrap sections for the standalone
-      agent.
-- [ ] Recommend Molecule for playbook testing before enabling auto-apply.
-      (ADR-0008 D5)
-- [ ] Halt and rescue guide with `ansible-playbook`, written for someone
-      firefighting at 2 a.m.
-- [ ] Tested support matrix: Ubuntu, Debian, RHEL; local VPS, Proxmox, EC2,
-      GCP.
-- [ ] Testcontainers test for time to first success, from install command to
-      first successful apply on a clean VM. (was 3.13)
-- [ ] README comparison table including `ansible-pull` and AWX, with maturity
-      markers. (was 4.8)
+### `TASK-CP-02`: Implement `POST /v1/enroll` and `POST /v1/checkin` HTTP server
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/othela/server.go`, `cmd/othela/server_test.go`, `cmd/othela/main.go`, `cmd/othela/flags_test.go`
+- **Depends on:** `TASK-CP-01`, `TASK-STORE-01`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Public HTTP server exposes only `POST /v1/enroll`, `POST /v1/checkin`, `GET /healthz`, and `GET /readyz`. Evaluates node/group/fleet halt and `max_concurrent` rollout gates accurately under concurrent requests (`go test -race ./cmd/othela/...`).
 
-Exit: at least one operator at another company, who does not know the author,
-finds Othela, installs it, and files an issue from their own environment.
-
----
-
-## Phase 3: Advanced Fleet Coordination (extends Phase 1.5 control plane)
-
-Built on top of the Phase 1.5 Portainer-Edge control plane once a real team needs multi-node orchestration beyond basic rollout gates and fleet halt.
-Invariant: agents keep running their cached verified state if the control plane goes down.
-
-Planned capabilities:
-
-- [ ] Fleet map: which nodes drifted, which are halted, why, since when.
-      (was 3.6 DriftDetected, 3.8 fleet summary, 3.12 `fleet`, 5.1)
-- [ ] Ordered multi-node work through push-mode `ansible-playbook` with
-      `serial`, `delegate_to`, `run_once`. Ansible is the brain; the control plane only
-      opens a reverse tunnel for nodes behind NAT, and closes it after.
-      (was 4.2, 3.12 `tunnel`)
-- [ ] Rolling update and gate conditions. (was 3.7 gate)
-- [ ] Fleet-wide `freeze` and `unfreeze`. (was 3.12)
-- [ ] Persistence: job history, node status (#22), state that survives a
-      mid-job restart, ghost and orphan detection. (was 3.3)
-- [ ] Enroll token and agent identity lifecycle, revocation of stolen nodes.
-      (was 3.4)
-- [ ] Protocol versioning, ETag, backoff, fail-safe poll interval. (was 4.1)
-- [ ] Multi-repo management and webhook triggers, including the `--fleet-repo`
-      webhook, blocked on an authentication decision. (was 4.4, 4.5, 8)
-- [ ] Scheduled runs. (was 4.7)
-- [ ] Backup and restore of control plane state, with a CI test. (was 3.12, 4.3)
-
-Graduation: k3s-ansible built on a fleet (was 7.1), and a Concorde test for
-the control plane, including a hot-patch restart under load (was 7.2).
+### `TASK-CP-03`: Implement Unix socket Admin HTTP API and `othela` operator CLI subcommands
+- **Status:** `[ ]` Pending
+- **Files:** `cmd/othela/admin.go`, `cmd/othela/admin_test.go`, `cmd/othela/cli.go`, `cmd/othela/main.go`
+- **Depends on:** `TASK-CP-02`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** Serve admin `http.Handler` on `/var/lib/helvilette/othela/admin.sock` (`0600`) and provide CLI subcommands: `othela token create`, `othela group set`, `othela node list`, `othela halt`, and `othela resume`.
 
 ---
 
-## Free and paid boundary
+## Artifact Group 6: End-to-End & Fault-Injection Suite (`tests/e2e`, `e2e.compose.yml`) — Target `v0.4.0`
 
-Test: does a lone operator need this to survive an incident? If yes, it is
-free. Only what a large organisation needs may be sold.
-
-| Free, forever | May be sold |
-| --- | --- |
-| The whole agent and every command on the node | RBAC for multiple teams (was 5.2) |
-| Halt with reason, rollback to an older commit | SSO, LDAP, custom auth |
-| Error messages, run records, logs; immutable audit log | Audit certification of the log (an enterprise need, deferred) |
-| Basic trail: who changed what, when, halt reasons | Compliance packs: FIPS 140, SOC 2, ISO 27001 |
-| Basic fleet map in the control plane | Multi-site, multi-cluster coordination; namespaces (was 5.2) |
-
-- [ ] Keep commercial code in its own repository from the start. (was 5.3)
-- [ ] Publish the boundary commitment: API and data export are never behind a
-      paywall. (was 5.3)
-- [ ] Set up a CLA before merging the first external PR. (was 5.4)
-- [ ] License stays Apache-2.0.
+### `TASK-E2E-01`: Rewrite systemd E2E suite for Portainer-Edge flow and 4 chaos scenarios
+- **Status:** `[ ]` Pending
+- **Files:** `e2e.compose.yml`, `tests/images/node/helvilette-othela.service`, `tests/images/node/helvilette-agent.service`, `tests/images/gitserver/bake-repos.sh`, `tests/e2e/gitops_test.go`
+- **Depends on:** `TASK-AGENT-04`, `TASK-AGENT-06`, `TASK-CP-03`
+- **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
+- **Goal condition:** `make e2e` passes all four chaos scenarios on systemd containers:
+  1. Zero-SSH `{serverURL, enrollToken}` bootstrap and Day-2 group reassignment via `othela group set`.
+  2. `systemctl stop helvilette-othela` + new signed commit → agent fails open and applies cached repo.
+  3. `othela halt --all` → agent persists `halt.json` → `systemctl stop helvilette-othela` → new signed commit is NOT applied.
+  4. `kill -9` mid-apply recovers cleanly with `PreviousInterrupted` preserved, and an unsigned commit to an `apply: auto` playbook is rejected.
 
 ---
 
-## Not doing
+## Artifact Group 7: Phase 2 Backlog Items (`v1.0.0-beta.1`, Deferred Until `v0.4.0` VM Gate Passes)
 
-- No `helvilette apply` or `apply --force`. The rescue tool is
-  `ansible-playbook`. (was 3.12)
-- No `.previewed` file and no TTL lease between preview and apply. Without an
-  `apply` command there is nothing to bind. (was 3.11)
-- No agent startup or steady-state loop that blocks when the control plane is unreachable (MiG-21 fail-open autonomy; refined from ADR-0008 D1 by upcoming HIP-0001).
-- No Kubernetes topology cloning on the control plane (no `fleet-repo`, no `go-git` on server, no imperative `Job` dispatch).
-- No custom vault types in `helvilette.yml` (`exported`, `hashicorp_vault`).
-  Ansible's own lookups do this. (was 4.6)
-- No cluster build or rebuild. That is Terraform and cloud-init.
-- No replacement for Ansible.
-- No polished UI. Plain is allowed; making the operator suffer is not.
-- Never lift a halt automatically; never reverse an operator's decision.
+- **`TASK-CLI-01` (`cmd/agent`):** Local operator commands (`status`, `plan`, `config`, `explain <playbook>`, `footprint`, `logs <run>`, `uninstall`).
+- **`TASK-PROBE-01` (`pkg/manifest`, `cmd/agent`):** `probes` section in `helvilette.yml` (`v1alpha2`), systemd HTTP/TCP/exec liveness probes, bounded backoff, and signed opt-in remediation playbooks.
+- **`TASK-REC-01` (`cmd/agent`):** Versioned run record format v1, Ansible JSON-line task callback, managed-file marker comments, and SSH login banner.
+- **`TASK-DOCS-01` (`docs/`):** Populate Diátaxis `docs/tutorials/`, `docs/how-to/` (2 a.m. halt/rescue guide, key rotation, Molecule testing), and `docs/reference/` (`helvilette.yml` directive cards and `ansible-pull` scouting table).
 
 ---
 
-## Risks
+## Open Technical Debt
 
-- Ansible and Python on every machine are the heaviest part. Unpinned, every
-  machine runs differently. (ADR-0008 D6)
-- Check mode has blind spots: `shell` and `command` tasks are often skipped.
-  Reports must say so, for example "10 tasks checked, 8 confirmed, 2 unknown:
-  shell commands".
-- The commit signing key is the only lock. Answered by ADR-0008 D9: SSH keys,
-  at least two, trust list on the node. The remaining risk is a stolen key:
-  removing it needs a channel outside the repository.
-- Syslog warnings are useless unless something ships them to a person.
-- On cloud, Othela competes with the landlord's tools (AWS Systems Manager,
-  GCP configuration management). Its only edge is one method everywhere.
-
----
-
-## Open technical debt
-
-Carried from the archived backlog. Resolved items stay there.
-
-- [ ] Rewrite code comments and operator-facing messages that point to ADRs,
-      issues or BACKLOG sections, following the comment rules in AGENTS.md.
-      The agent, `pkg/manifest` v1alpha2, `pkg/git` and the e2e suite are
-      done. Left: `cmd/othela`, `pkg/log`, `pkg/playbook`, `pkg/storage`,
-      `pkg/manifest` v1alpha1 tests, the `Makefile`, and the deployment unit
-      files. Find them with `grep -rn "ADR-[0-9]\|issue #" --include=*.go .`.
-
-- [ ] e2e in CI, or document it as a manual pre-release step. Issue #24.
-      Needs image layer caching and `timeout-minutes`. (was 6.5)
-- [x] `Agent.ExecutePlaybook` in `cmd/agent/executor.go` was about 110 lines.
-      Split into one function per step, each within 20 lines. (was 8, #43)
-- [ ] `execStartOf`, `longFlagsIn` and `syslogIdentifierOf` are duplicated
-      between `cmd/othela/deployment_test.go` and
-      `cmd/agent/deployment_test.go`. Revisit if a fourth guard appears.
-      (was 8)
-- [ ] Git credentials for private repositories: token, credential file or SSH
-      key, and where it lives on the node. Now an agent-only question.
-      (was 8)
-- [ ] `git clean` in the checkout. `EnsureRepo` hard-resets but leaves
-      untracked files, so a stale `helvilette.yml` could still load. (was 8,
-      ADR-0005)
-- [ ] Subset-overlap rejection for `nodeSelector`, deferred to the next schema
-      by ADR-0004. (was 8)
-- [ ] e2e asserts that a playbook ran, not that the right playbook ran on the
-      right node. Assert the run ID. (was 8)
-- [ ] `make test` does not run `-race`; CI does. (was 8)
+- **`TASK-DEBT-01` (`cmd/othela`, `pkg/log`, `pkg/storage`, `Makefile`, `tests/images/node/*.service`):** Remove remaining internal ADR/issue citations from code comments and unit files so comments explain their reasoning in place per `AGENTS.md`.
+- **`TASK-DEBT-02` (`Makefile`, `.github/workflows`):** Add `-race` to `make test` and configure CI layer caching and `timeout-minutes` for `make e2e` (Issue #24).
+- **`TASK-DEBT-03` (`pkg/git`, `cmd/agent`):** Support private Git repository credentials (deploy key or token file on node).

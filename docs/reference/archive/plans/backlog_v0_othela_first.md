@@ -1,6 +1,6 @@
 # Archived backlog: Othela-first roadmap
 
-Superseded on 2026-10-14 by [ADR-0008](../../informations/ADRs/ADR-0008.md) and the rewritten [BACKLOG.md](../../../BACKLOG.md).
+Superseded on 2026-10-14 by [ADR-0008](../../adrs/ADR-0008.md) and the rewritten [BACKLOG.md](../../../../BACKLOG.md).
 Kept verbatim below for history. Section numbers here are what the new backlog cites as `was x.y`.
 
 ---

@@ -3,13 +3,13 @@
 > **Repository name:** This repository is **Helvilette Othela** (short name: **Othela**). The short name separates this repository from other Helvilette projects.
 
 > **Status: architecture realignment (Portainer Edge model, upcoming HIP-0001).**
-> Removing and freezing the control plane in [ADR-0008](docs/informations/ADRs/ADR-0008.md) was a design mistake.
+> Removing and freezing the control plane in [ADR-0008](docs/reference/adrs/ADR-0008.md) was a design mistake.
 > A standalone agent alone does not provide fleet visibility, multi-node rollout gates, or Day-2 group and repository changes without SSH and Ansible.
 > At the same time, copying Kubernetes topology is unnecessary: Kubernetes provides the **reconciliation loop** that Ansible lacks, not a full cluster topology for bare-metal hosts.
 > **Portainer Edge** is the reference model for Othela.
 > Othela pairs a thin control plane (Inventory, Assignment, and Status in SQLite, with no Git cloning) with an autonomous Edge Agent (one-time `{serverURL, enrollToken}` bootstrap, local disk cache, MiG-21 fail-open operation, and Git commit signing for `apply: auto`).
 > We verify this essential complexity with formal methods (such as TLA+ for state invariants), fault-injection E2E tests, and real-VM tests.
-> Refer to [BACKLOG.md](BACKLOG.md) for the updated roadmap.
+> Refer to [ROADMAP.md](ROADMAP.md), [BACKLOG.md](BACKLOG.md), and [HIP-0001](docs/reference/hips/HIP-0001.md) for the ratified architecture and roadmap.
 
 Helvilette Othela (**Othela**) is a declarative GitOps continuous delivery tool for Ansible.
 It uses your existing Ansible playbooks to keep the desired state on a fleet of nodes.
@@ -169,7 +169,7 @@ ls bin/
 Place `helvilette.yml` in your Ansible playbook repository.
 The manifest uses Kubernetes-style API fields.
 
-Example (`v1alpha1` legacy format; refer to [ADR-0009](docs/informations/ADRs/ADR-0009.md) for the current `v1alpha2` format):
+Example (`v1alpha1` legacy format; refer to [ADR-0009](docs/reference/adrs/ADR-0009.md) for the current `v1alpha2` format):
 
 ```yaml
 apiVersion: helvilette.naughtian.org/v1alpha1
@@ -203,7 +203,7 @@ The loader validates the manifest when it reads the file:
 - Missing required fields (`metadata.name`, `spec.repo`, `spec.playbook`, or a valid `spec.nodeGroups` entry) cause an error that names the invalid field.
 - The loader logs rejected manifests and does not run them.
 
-Refer to [ADR-0002](docs/informations/ADRs/ADR-0002.md) for API group conventions.
+Refer to [ADR-0002](docs/reference/adrs/ADR-0002.md) for API group conventions.
 
 > **Note:** `spec.vault` and `nodeGroups[].probes` appear in example manifests, but the parser does not enforce them yet. Refer to [BACKLOG.md](BACKLOG.md) for their status.
 
@@ -215,7 +215,7 @@ The Othela Agent resolves configuration in this priority order:
 
 The YAML config file has higher priority than environment variables (matching `k3s`).
 Because the config file is an explicit artifact, ambient environment variables from a systemd unit or container do not silently override it.
-Refer to [ADR-0001](docs/informations/ADRs/ADR-0001.md) for the full specification.
+Refer to [ADR-0001](docs/reference/adrs/ADR-0001.md) for the full specification.
 
 **Configure with CLI flags:**
 
@@ -254,7 +254,7 @@ labels:
 ```
 
 The agent matches config keys strictly and rejects unknown keys at startup.
-`othelaURL`, `OTHELA_URL`, and `--othela-url` were removed by [ADR-0008](docs/informations/ADRs/ADR-0008.md); the agent rejects configs that set them.
+`othelaURL`, `OTHELA_URL`, and `--othela-url` were removed by [ADR-0008](docs/reference/adrs/ADR-0008.md); the agent rejects configs that set them.
 `repoURL` is required in the current standalone build.
 An invalid `pollInterval` from any source stops startup and names the source.
 
@@ -294,7 +294,7 @@ In the current build, the agent executes this loop every `pollInterval`:
 
 1. Pull `repoURL` at `branch` into `<workspaceDir>/checkout`.
 2. Stop the cycle if the current commit already ran.
-3. Read `helvilette.yml` (`v1alpha2`, [ADR-0009](docs/informations/ADRs/ADR-0009.md)) from the repository root and select all playbooks whose `nodeGroup` matches the agent labels.
+3. Read `helvilette.yml` (`v1alpha2`, [ADR-0009](docs/reference/adrs/ADR-0009.md)) from the repository root and select all playbooks whose `nodeGroup` matches the agent labels.
 4. Run the selected playbooks in file order with `ansible-playbook`, passing the matched group's `extra_vars` and `vault-password-file`. Playbooks with `apply: auto` change the host; all other playbooks run with `--check --diff`. The first failure stops the remaining playbooks.
 5. Write the summary to `<workspaceDir>/last_run_summary.json` and each playbook output to `<workspaceDir>/runs/<name>.json`.
 
@@ -340,14 +340,14 @@ At `info` level, the server logs a line when the resolved commit changes:
 ```
 
 Run with `--log-level=debug` to log every skipped path during manifest loading.
-Refer to [ADR-0006](docs/informations/ADRs/ADR-0006.md).
+Refer to [ADR-0006](docs/reference/adrs/ADR-0006.md).
 
 The default `--state-dir` requires root permissions.
 For local development, point `--state-dir` to a writable directory.
 If the directory is not writable, the server logs a warning and falls back to in-memory storage.
 
 `--data-dir` and `--playbook-dir` are removed.
-Refer to [ADR-0003](docs/informations/ADRs/ADR-0003.md) and [ADR-0005](docs/informations/ADRs/ADR-0005.md).
+Refer to [ADR-0003](docs/reference/adrs/ADR-0003.md) and [ADR-0005](docs/reference/adrs/ADR-0005.md).
 
 #### Terminal 2: Othela Agent
 
@@ -405,7 +405,7 @@ make images      # Build the control plane and Agent container images.
 
 `e2e.compose.yml` is the single definition of the E2E stack.
 Both `make up` and `make e2e` run this file so local runs and CI stay identical.
-Refer to [ADR-0007](docs/informations/ADRs/ADR-0007.md).
+Refer to [ADR-0007](docs/reference/adrs/ADR-0007.md).
 
 | Service | Description |
 | --- | --- |
@@ -443,7 +443,7 @@ journalctl JOB_ID=job-abc123 -o json     # One job with all fields
 ```
 
 Messages are plain text for `journalctl -o cat`, while `-o json` outputs structured fields for log collectors such as Grafana Alloy and Netdata without extra parsing rules.
-Refer to [ADR-0007](docs/informations/ADRs/ADR-0007.md).
+Refer to [ADR-0007](docs/reference/adrs/ADR-0007.md).
 
 Outside systemd, Othela writes JSON to stdout.
 Set `HELVILETTE_DEV=1` to write human-readable output to stdout.
@@ -498,9 +498,11 @@ Othela does not include these capabilities:
 
 ## Resources
 
-* Roadmap: [BACKLOG.md](BACKLOG.md)
-* Current direction: Portainer Edge model (upcoming HIP-0001, amending [ADR-0008](docs/informations/ADRs/ADR-0008.md)) — thin control plane (Inventory, Assignment, and Status) paired with an autonomous Edge Agent, backed by formal and fault-injection verification
-* Architecture decisions: [docs/informations/ADRs/](docs/informations/ADRs/)
+* Documentation index (Diátaxis): [docs/README.md](docs/README.md)
+* Roadmap: [ROADMAP.md](ROADMAP.md)
+* Backlog: [BACKLOG.md](BACKLOG.md)
+* Current architecture proposal: [HIP-0001](docs/reference/hips/HIP-0001.md) (amends [ADR-0008](docs/reference/adrs/ADR-0008.md))
+* Architecture decisions: [docs/reference/adrs/](docs/reference/adrs/)
 
 ## License
 

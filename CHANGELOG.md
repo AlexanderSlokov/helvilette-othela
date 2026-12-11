@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* **Ratified [HIP-0001](docs/reference/hips/HIP-0001.md) and created
+  [ROADMAP.md](ROADMAP.md).** Formalizes the Portainer Edge architecture,
+  two-layer trust boundary, Unix socket Admin API (with zero-rewrite upgrade
+  path to the Phase 3 Web UI), formal verification gate, and phased roadmap
+  from `v0.2.0-spec` to `v1.1.0+`. Reorganized [BACKLOG.md](BACKLOG.md) into
+  artifact-grouped tasks with explicit file lists, dependencies, and goal
+  conditions.
+
 * **Helvilette emits native journal fields when it runs as a systemd unit.**
   Every key becomes a real journald field, so an operator can address them:
 
@@ -23,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   this is what makes Helvilette's logs collectable without handing any collector a
   path. Implemented in `pkg/log/journald.go` on `journal.Send` from
   `github.com/coreos/go-systemd/v22`, which was already a direct dependency — no
-  new one was added. ([ADR-0007](docs/informations/ADRs/ADR-0007.md) D2)
+  new one was added. ([ADR-0007](docs/reference/adrs/ADR-0007.md) D2)
 
   There is no `JSON` field duplicating the original line, unlike zerolog's own
   journald writer: `journalctl -o json` reconstructs the record from the fields,
@@ -39,8 +47,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+* **Migrated `docs/` to the Diátaxis framework (`tutorials/`, `how-to/`,
+  `reference/`, `explanation/`).** Moved ADRs to `docs/reference/adrs/`,
+  proposals to `docs/reference/hips/`, glossary to `docs/reference/glossary.md`,
+  archived plans to `docs/reference/archive/plans/`, and architecture background
+  and logbooks to `docs/explanation/`.
+
 * **Architecture realignment: Portainer Edge model and formal verification
-  (upcoming HIP-0001, amending ADR-0008).** Removing and freezing the control
+  ([HIP-0001](docs/reference/hips/HIP-0001.md), amending
+  [ADR-0008](docs/reference/adrs/ADR-0008.md)).** Removing and freezing the control
   plane was a design mistake. A standalone agent alone lacks fleet visibility,
   multi-node rollout gates, and Day-2 group and repository management.
   Kubernetes provides the **reconciliation loop** that Ansible lacks, not a
