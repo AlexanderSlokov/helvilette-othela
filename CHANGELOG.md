@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
+All notable changes to **Helvilette Othela** (**Othela**) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
@@ -39,10 +39,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+* **Repository renamed to Helvilette Othela (short name: Othela).** The
+  repository URL is now `https://github.com/AlexanderSlokov/helvilette-othela.git`.
+  The short name **Othela** distinguishes this repository from other Helvilette
+  projects. Active documentation now refers to `cmd/othela` as the **Othela
+  control plane** (or **control plane**) and `cmd/agent` as the **Othela Agent**.
+
 * **The agent works alone: it pulls its own repository and never talks to
-  Othela** (#43, ADR-0008 D1). Breaking. The agent used to register with
-  Othela, poll it for a job, and report back. `RegisterNode` retried forever, so
-  with Othela down no node did anything. Now every `pollInterval` it:
+  the control plane** (#43, ADR-0008 D1). Breaking. The agent used to register with
+  the control plane, poll it for a job, and report back. `RegisterNode` retried forever, so
+  with the control plane down no node did anything. Now every `pollInterval` it:
   - pulls `repoURL` at `branch` (new settings, in `agent.yaml`, `REPO_URL` /
     `REPO_BRANCH`, or `--repo-url` / `--branch`);
   - reads the root `helvilette.yml` (`v1alpha2`, ADR-0009);
