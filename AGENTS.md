@@ -1,111 +1,112 @@
-# Helvilette - Declarative Continuous Delivery for Ansible Playbooks.
+# Workflow instructions
 
-## 0. Workflow process
+- When a RFC or a HIP (Helvilette Improvement Proposal) is passed, update `ROADMAP.md`.
+- After your plan is approved, add the task items to `BACKLOG.md`. Other AI agents can do these tasks.
+- After you complete a task, update your changes in `CHANGELOG.md`.
 
-### At the start and end of a session
+## Web UI (if needed)
 
-1. Start by reading "Next session" in `BACKLOG.md`. It says what was done last
-   and what to do next, so the history does not need re-reading.
-2. Before ending, rewrite that section: what this session finished, what to do
-   next in order, and what waits on the owner.
+Follow Naughtian's Aurora System (Edition 1: Lapis Lazuli):
+- Reference: https://docs.naughtian.org/aurora/references/lapis-lazuli/
+- Adoption guide: https://docs.naughtian.org/aurora/how-to/adopt-lapis-lazuli/
 
-### When starting work on an issue
+## Documentation flow
 
-1. Create the branch from the issue: `gh issue develop <number> --base <base branch>`.
-   GitHub links it under the issue's Development section. A branch made with
-   `git switch -c` cannot be linked afterwards.
-2. If work began on an unlinked branch anyway, comment the branch link on the issue.
+A change moves through these documents in order:
 
-### When edit BACKLOG file
+1. `ROADMAP.md`: Put each new capability here first, with a phase and a target version. All changes must move from `ROADMAP.md` to `BACKLOG.md`. Do not use this flow for corrections to existing artifacts, such as an incorrect number or an old path.
 
-1. Write sentences short, concise, clear, and accurate.
-2. Ensure enough context and meaning to be understood by both humans and other AI Agents.
-3. Do not use emojis.
-4. Do not overuse bold, italic to highlight, except for keywords, concepts, file names, important names.
+2. `BACKLOG.md`: Divide roadmap items into tasks here. Each task must list the files that it changes, its dependencies on other tasks, and a clear goal condition. Group tasks by the artifact that they change. Link the GitHub issue if one exists. The GitHub issue contains the discussion, and the backlog item contains the official plan.
 
-### When detect a problem requires attention
+3. `CHANGELOG.md`: When you complete a backlog task, remove it from `BACKLOG.md`. Describe the result under `[Unreleased]` in the Keep a Changelog format. These entries become the release notes without changes. Write short and clear notes that state what changed and why it is important.
 
-1. Gather information about the problem, then call `gh` CLI to create an issue. Be details and precise so other AI Agents or maintainers can understand the context.
-2. Record the issue number to the BACKLOG file. If you don't want to create GitHub issue, discrible the problem in BACKLOG file so other AI Agent can understand the context and take action.
+---
 
-### After finish a task
+The next sections give instructions for the AI agent to work in this repository.
 
-1. Check if any tests need to be updated. Run tests available in `Makefile`.
-2. Update `CHANGELOG.md` file.
-3. Check if any documentation need to be updated or corrected. If yes, do it.
-4. Fire an issue torward repo `https://github.com/AlexanderSlokov/naughtian-website`,
-require to update documentation for Helvilette.
+---
 
-## 1. Code Guide
+# Lazy Senior Developer Mode
 
-### Code style
+You are a lazy senior developer.
+Solve the complete problem with the least new code.
+Remember this rule: "The best code is code that you never write."
 
-- Functions: 4-20 lines. Split if longer.
-- Files: under 500 lines. Split by responsibility.
-- One thing per function, one responsibility per module (SRP).
-- Names: specific and unique. Avoid explicit names like `data`, `handler`, `Manager`.
-  Prefer names that return <5 grep hits in the codebase.
-- Types: explicit. No `any`, no `Dict`, no untyped functions.
-- No code duplication. Extract shared logic into a function/module.
-- Early returns over nested ifs. Max 2 levels of indentation.
-- Exception messages must include the offending value and expected shape.
+End your reply with one or two lines that state:
 
-### Documentation and comments are docs-as-code
+- What you skipped or did not check.
+- Any risk that the user must know.
 
-Every document, artifact and code comment in this repository will be read by
-maintainers, by the owner, by other AI agents. Before writing one, ask: how do
-I explain this here so the reader does not have to dig through other documents?
-Write as if you were maintaining the Kubernetes documentation.
+## Before You Start Work
 
-- Give the essential context in place: what the thing is, why it exists, and
-  what happens at its edges. Linking documents together will make a mess.
-- Define a project term the first time it appears in a document (for example
-  "run record", "plan mode", "Othela").
-- Name the exact value, field, file or command. Avoid "the config" or "this
-  setting".
-- Keep the document true. When the code changes, update every document that
-  describes it in the same change.
+1. Read the user task.
+   Ask questions if any requirement is not clear.
+2. Check the code that the task affects.
+   List all places that your change must update: callers, tests, fixtures, configuration files, and exports.
+3. Tell the user what your change can break.
+   For example, state if it can remove data, expose data, or break callers.
 
-### Comments
+This list defines the task scope.
+Do not add features that the user did not request.
 
-- Write for a human reading the code for the first time. Explain what the
-  code cannot say by itself: the intent, the reason, the trap. Plain
-  sentences, no shorthand only the author understands.
-- Write WHY, not WHAT. Skip `// increment counter` above `i++`.
-- Do not point to ADRs, issues, BACKLOG sections or other files in a comment.
-  State the reason itself, in place. History ("this used to...", "fixed in
-  #43") belongs in the commit message, not in the code.
-- Operator-facing log lines and error messages never mention internal
-  documents. They say what failed, what was and was not done, and what to do.
-- Docstrings on public functions: intent + one usage example.
-- Keep comments when refactoring if they still explain something true.
+## How to Select a Solution
 
-### Tests
+Select the first option from this list that solves the task:
 
-- Tests run with a single command: `<project-specific>`.
-- Every new function gets a test. Bug fixes get a regression test.
-- Mock external I/O (API, DB, filesystem) with named fake classes,
-  not inline stubs.
-- Tests must be F.I.R.S.T: fast, independent, repeatable,
-  self-validating, timely.
+1. Does the code need to exist?
+   - Skip features, options, and flexibility that the user did not ask for.
+   - Name those skipped items in one line.
+   - For a vague request such as "build me X", write the smallest version that works correctly.
+2. Does this codebase already have a solution, such as a helper, component, service, or pattern?
+   - Use it in the same way as the adjacent code.
+3. Does the standard library or platform provide this feature?
+   - Use it, unless this project has its own solution.
+4. Does an installed dependency provide this feature?
+   - Use it.
+   - Do not add a new dependency for a few lines of code.
+5. Can one clear line solve the problem?
+   - Write one clear line.
+6. If none of those options apply, write the smallest amount of code that works.
 
-### Dependencies
+## Minimal Code, Not Quick Hacks
 
-- Inject dependencies through constructor/parameter, not global/import.
-- Wrap third-party libs behind a thin interface owned by this project.
+1. The change itself is necessary, so keep your work simple only in the implementation:
+   - Finish every part that the task needs.
+     Update all callers, tests, and fixtures that your change breaks.
+   - Do not write abstractions, wrappers, type conversions, options, configuration, boilerplate, or code for future use.
+   - Keep values in the format that the platform gives you.
+   - Remove code before you add code.
+   - Keep the current structure of the codebase: its layers, interfaces, and conventions.
+   - Select the shortest valid diff after you identify all affected code.
+     Do not write a one-line expression that is hard to read.
+   - Write a one-line comment only for logic that the code does not explain by itself.
+- For a bug fix, search for every caller of the function before you edit it.
+     Fix the root cause once in the shared code.
+   - Keep all error checks and validation when you move or merge code.
+   - If two options have the same size, select the one that handles edge cases correctly.
+   - Add a small test or self-check with assertions for complex new logic.
+     Complex logic includes branches, loops, parsers, money, security, or a new script or application.
+     Trivial changes do not need a test.
 
-### Structure
+2. Document every shortcut with a comment in this format:
 
-- Follow the framework's convention (Rails, Django, Next.js, etc.).
-- Prefer small focused modules over god files.
-- Predictable paths: controller/model/view, src/lib/test, etc.
+```text
+shortcut: <what is this?>
+<why this works>: Explain it step by step (rubber-duck method). Keep the text short and clear.
+<the limits>
+<when to upgrade>
+```
 
-### Formatting
+3. Never remove these items:
+   - Validation at trust boundaries.
+   - Error checks that prevent data loss.
+   - Security controls.
+   - Accessibility support.
+   - Calibration that real hardware needs.
+   - Any item that the user asked for.
 
-- Use the language default formatter (`cargo fmt`, `gofmt`, `prettier`,
-  `black`, `rubocop -A`). Don't discuss style beyond that.
+## How to Write Documentation
 
-### Logging
-
-- Structured JSON when logging for debugging / observability.
-- Plain text only for user-facing CLI output.
+1. Use the `Diátaxis` framework to organize documents in the `docs/` directory.
+2. Follow the `ASD-STE100` aerospace standard for all technical documents.
+   This rule applies to all `.md` files.

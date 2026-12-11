@@ -1,1 +1,1 @@
-Read @AGENTS.md for details.
+@AGENTS.md
