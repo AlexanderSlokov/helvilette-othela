@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+* **Verified HIP-0001 state machines with Naughtian Edda ([specs/](specs/)).**
+  Added [othela_agent_safety.hcl](specs/othela_agent_safety.hcl) (`84` states)
+  and [othela_edge_checkin.hcl](specs/othela_edge_checkin.hcl) (`328` states),
+  checked with `edda check` (TLC). Model checking caught two protocol bugs
+  before Go implementation: unconditional fail-open breaking `max_concurrent`
+  canary gates during server outages, and a 9-step stale-lease reclamation race
+  when switching a group between ungated and canary modes. Both fixes are now
+  specified in [HIP-0001](docs/reference/hips/HIP-0001.md) and [BACKLOG.md](BACKLOG.md).
+
 * **Ratified [HIP-0001](docs/reference/hips/HIP-0001.md) and created
   [ROADMAP.md](ROADMAP.md).** Formalizes the Portainer Edge architecture,
   two-layer trust boundary, Unix socket Admin API (with zero-rewrite upgrade

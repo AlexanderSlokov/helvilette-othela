@@ -6,25 +6,11 @@ All tasks derive from [ROADMAP.md](ROADMAP.md) and [HIP-0001](docs/reference/hip
 Per [AGENTS.md](AGENTS.md), tasks are grouped by the artifact they modify. Each task states its target files, task dependencies, GitHub issue (when one exists), and goal condition.
 
 Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archive/plans/backlog_v0_othela_first.md).
+Formal state-machine specifications verified in Phase 0.5: [specs/README.md](specs/README.md).
 
 ---
 
-## Artifact Group 1: Formal Verification (`specs/`) — Target `v0.2.0-spec`
-
-### `TASK-SPEC-01`: Formal verification of the Agent ↔ Control Plane state machine
-- **Status:** `[ ]` Pending (waiting on owner's verification harness setup)
-- **Files:** `specs/` (formal model and configuration files for the HIP-0001 checkin/halt/crash protocol)
-- **Depends on:** [HIP-0001](docs/reference/hips/HIP-0001.md) (approved)
-- **Issue:** None
-- **Goal condition:** Automated model checker verifies four invariants with zero counterexamples across arbitrary server outages, network timeouts, and `kill -9` agent restarts:
-  1. `StickyHaltInvariant`: When `halt.json` is active on disk, no playbook executes even if the control plane goes offline or the agent restarts.
-  2. `TwoLayerTrustInvariant`: No playbook with `apply: auto` executes on an unsigned Git commit regardless of control plane assignment.
-  3. `CrashRecoveryInvariant`: An `InProgress` run interrupted by a crash records `Failed (Interrupted)` and re-runs from the start without silently advancing `lastCommit`.
-  4. `MiG21Autonomy`: When the control plane is offline and `halt.json` is absent, an agent with a cached assignment converges to a new signed commit.
-
----
-
-## Artifact Group 2: Git & Shared Types (`pkg/git`, `pkg/types`) — Target `v0.3.0` & `v0.4.0`
+## Artifact Group 1: Git & Shared Types (`pkg/git`, `pkg/types`) — Target `v0.3.0` & `v0.4.0`
 
 ### `TASK-GIT-01`: Fix repository clone log message and clean untracked checkout files
 - **Status:** `[ ]` Pending
@@ -50,13 +36,13 @@ Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archi
 ### `TASK-TYPES-02`: Replace `types.Job` with HIP-0001 enrollment and checkin wire types
 - **Status:** `[ ]` Pending
 - **Files:** `pkg/types/types.go`
-- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-01`
+- **Depends on:** `TASK-TYPES-01`
 - **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
-- **Goal condition:** Remove `types.Job`; define `Directive` (`proceed`, `wait`, `halt`), `EnrollRequest`, `EnrollResponse`, `CheckinRequest`, and `CheckinResponse` matching HIP-0001 Section 3.2.
+- **Goal condition:** Remove `types.Job`; define `Directive` (`proceed`, `wait`, `halt`), `EnrollRequest`, `EnrollResponse`, `CheckinRequest`, and `CheckinResponse` (including `MaxConcurrent int` so the agent caches whether the group is canary-gated) matching HIP-0001 Section 3.2.
 
 ---
 
-## Artifact Group 3: Othela Agent (`cmd/agent`, `build/agent`) — Target `v0.3.0` & `v0.4.0`
+## Artifact Group 2: Othela Agent (`cmd/agent`, `build/agent`) — Target `v0.3.0` & `v0.4.0`
 
 ### `TASK-AGENT-01`: Run `--check --diff` before every `apply: auto` playbook
 - **Status:** `[ ]` Pending
@@ -75,7 +61,7 @@ Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archi
 ### `TASK-AGENT-03`: Sticky local `halt.json` and `agent halt` / `agent resume` subcommands
 - **Status:** `[ ]` Pending
 - **Files:** `cmd/agent/halt.go`, `cmd/agent/halt_test.go`, `cmd/agent/cycle.go`, `cmd/agent/main.go`
-- **Depends on:** `TASK-SPEC-01`
+- **Depends on:** None
 - **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
 - **Goal condition:** `agent halt --category=<maintenance|incident|infra|experiment|other> --reason=<text>` writes `<workspace>/halt.json` atomically (`0600`); `agent resume` removes it. While `halt.json` exists, `runCycle()` logs a `WARN` entry to journald naming the reason and timestamp and executes no playbooks.
 
@@ -95,25 +81,25 @@ Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archi
 
 ### `TASK-AGENT-06`: Edge enrollment, `/v1/checkin` client, and MiG-21 fail-open disk cache
 - **Status:** `[ ]` Pending
-- **Files:** `cmd/agent/checkin.go`, `cmd/agent/checkin_test.go`, `cmd/agent/config.go`, `cmd/agent/config_layers.go`, `cmd/agent/cycle.go`
-- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-02`, `TASK-AGENT-03`, `TASK-CP-02`
+- **Files:** `cmd/agent/checkin.go`, `cmd/agent/checkin_test.go`, `cmd/agent/config.go`, `cmd/agent/config_layers.go`, `cmd/agent/cycle.go`, `cmd/agent/executor.go`
+- **Depends on:** `TASK-TYPES-02`, `TASK-AGENT-03`, `TASK-CP-02`
 - **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
-- **Goal condition:** Add `serverURL` and `enrollToken` to `configSettings`; accept either `repoURL`, `serverURL`, or cached `<workspace>/assignment_cache.json` at startup. Enroll once when `node_credentials.json` is absent; call `POST /v1/checkin` with a `5s` timeout each cycle; persist `halt` directives to `halt.json`; fail open to `assignment_cache.json` on timeout or 5xx error.
+- **Goal condition:** Add `serverURL`, `enrollToken`, and `applyTimeout` (strictly less than `serverSlotLeaseTTL`) to `configSettings`; accept `repoURL`, `serverURL`, or cached `<workspace>/assignment_cache.json` at startup. Enroll once when `node_credentials.json` is absent; call `POST /v1/checkin` (`5s` timeout) each cycle; persist `halt` directives to `halt.json`; on timeout/5xx, fail open on new signed commits when cached `max_concurrent == 0`, and hold new unapproved commits while continuing drift checks on the last approved commit when `max_concurrent > 0` (proven in `specs/othela_edge_checkin.hcl`).
 
 ---
 
-## Artifact Group 4: Storage Layer (`pkg/storage`) — Target `v0.4.0`
+## Artifact Group 3: Storage Layer (`pkg/storage`) — Target `v0.4.0`
 
-### `TASK-STORE-01`: Extend `SQLiteStore` and `MemoryStore` for Inventory, Assignment, and Token Hashes
+### `TASK-STORE-01`: Extend `SQLiteStore` and `MemoryStore` for Inventory, Assignment, Leases, and Token Hashes
 - **Status:** `[ ]` Pending
 - **Files:** `pkg/storage/storage.go`, `pkg/storage/sqlite.go`, `pkg/storage/sqlite_test.go`, `pkg/storage/memory.go`, `pkg/storage/memory_test.go`
-- **Depends on:** `TASK-SPEC-01`, `TASK-TYPES-02`
+- **Depends on:** `TASK-TYPES-02`
 - **Issue:** None ([HIP-0001](docs/reference/hips/HIP-0001.md))
-- **Goal condition:** Add SQLite tables and store methods for `enroll_tokens` (SHA-256 hash, target group, usage audit), `groups` (`group_name`, `repo_url`, `branch`, `max_concurrent`, `halted`, `halt_reason`), and node token hashes/halt state on `nodes`. Plaintext tokens are never persisted. All unit tests pass with `-race`.
+- **Goal condition:** Add SQLite tables and store methods for `enroll_tokens` (SHA-256 hash, target group, usage audit), `groups` (`group_name`, `repo_url`, `branch`, `max_concurrent`, `halted`, `halt_reason`), and node token hashes, halt state, and `lease_expires_at` on `nodes`. Count active canary slots directly from unexpired `lease_expires_at` rows (never store a separate free-slot counter) and clear existing leases when `max_concurrent` changes (proven in `specs/othela_edge_checkin.hcl`). Plaintext tokens are never persisted. All unit tests pass with `-race`.
 
 ---
 
-## Artifact Group 5: Othela Control Plane & Unused `v0` Packages (`cmd/othela`, `pkg/playbook`, `pkg/manifest`) — Target `v0.4.0`
+## Artifact Group 4: Othela Control Plane & Unused `v0` Packages (`cmd/othela`, `pkg/playbook`, `pkg/manifest`) — Target `v0.4.0`
 
 ### `TASK-CP-01`: Delete `v0` fleet-sync, `pkg/playbook`, and `v1alpha1` server matching code
 - **Status:** `[ ]` Pending
@@ -138,7 +124,7 @@ Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archi
 
 ---
 
-## Artifact Group 6: End-to-End & Fault-Injection Suite (`tests/e2e`, `e2e.compose.yml`) — Target `v0.4.0`
+## Artifact Group 5: End-to-End & Fault-Injection Suite (`tests/e2e`, `e2e.compose.yml`) — Target `v0.4.0`
 
 ### `TASK-E2E-01`: Rewrite systemd E2E suite for Portainer-Edge flow and 4 chaos scenarios
 - **Status:** `[ ]` Pending
@@ -153,7 +139,7 @@ Archived pre-overhaul backlog: [backlog_v0_othela_first.md](docs/reference/archi
 
 ---
 
-## Artifact Group 7: Phase 2 Backlog Items (`v1.0.0-beta.1`, Deferred Until `v0.4.0` VM Gate Passes)
+## Artifact Group 6: Phase 2 Backlog Items (`v1.0.0-beta.1`, Deferred Until `v0.4.0` VM Gate Passes)
 
 - **`TASK-CLI-01` (`cmd/agent`):** Local operator commands (`status`, `plan`, `config`, `explain <playbook>`, `footprint`, `logs <run>`, `uninstall`).
 - **`TASK-PROBE-01` (`pkg/manifest`, `cmd/agent`):** `probes` section in `helvilette.yml` (`v1alpha2`), systemd HTTP/TCP/exec liveness probes, bounded backoff, and signed opt-in remediation playbooks.
