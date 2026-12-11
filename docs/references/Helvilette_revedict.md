@@ -1,6 +1,17 @@
-# Helvilette: lộ trình theo Doctrine
+# Helvilette Othela: lộ trình theo Doctrine
 
-Oct 11, 2026 · @Aleksandr Slokov
+Oct 11, 2026 · @Aleksandr Slokov *(Hiệu chỉnh định hướng: Dec 11, 2026 — Portainer Edge model & Formal Verification)*
+
+> [!IMPORTANT]
+> **Hiệu chỉnh kiến trúc (2026-12-11, chuẩn bị cho HIP-0001):**
+> Quyết định cố đập bỏ và đóng băng control plane trong bản gốc và ADR-0008 là một quyết định thiếu tỉnh táo. Sau khi phân tích lại **độ phức tạp bản chất** của bài toán quản trị bare-metal/edge:
+>
+> - **Không cần cố è cổ làm Kubernetes:** Kubernetes dạy ta **vòng lặp đối soát (reconciliation loop)** — thứ Ansible thực sự thiếu — chứ không phải đem toàn bộ kiến trúc K8s ném sang bên mình.
+> - **Portainer Edge mới là chuẩn mực để học:** Portainer đã chứng minh mô hình Edge (bootstrap 1 lần bằng `{serverURL, enrollToken}`, Server mỏng giữ Inventory + Assignment + Status không clone Git, Agent tự sống kiểu MiG-21 khi mất Server) là chuẩn mực cho hệ thống Edge/bare-metal. Agent thuần `ansible-pull` không đủ cho vận hành Day-2.
+> - **Phòng thủ 2 lớp:** Control plane giữ quyền gán nhóm/repo và phanh (`proceed` / `wait` / `halt`, sticky halt trên đĩa), nhưng quyền chạy root (`apply: auto`) vẫn bị khóa bởi chữ ký Git commit trên node.
+> - **Độ phức tạp bản chất phải được kiểm chứng:** Thay vì né tránh bằng cách xóa control plane, ta kiểm soát nó bằng **formal verification (như TLA+)** cho máy trạng thái phân tán, cộng với 3 tầng kiểm chứng (PR contract + systemd E2E → Milestone fault-injection → Owner dogfood trên 2–3 VM thật).
+>
+> Giai đoạn 1 vẫn hoàn thiện lõi an toàn của Agent; **Giai đoạn 1.5** sẽ dựng lại Control Plane siêu mỏng theo mô hình Portainer Edge ngay trước Public Beta.
 
 ## Tầm nhìn
 

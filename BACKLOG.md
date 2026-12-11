@@ -2,24 +2,22 @@
 
 Roadmap and backlog for maintainers and AI agents working on **Helvilette Othela** (short name: **Othela**, to distinguish this repository from other Helvilette projects).
 
-## Status: under overhaul
+## Status: architecture realignment (Portainer Edge model, upcoming HIP-0001)
 
-Othela is being rebuilt around a standalone agent, per
-[ADR-0008](docs/informations/ADRs/ADR-0008.md).
+Removing and freezing the control plane in [ADR-0008](docs/informations/ADRs/ADR-0008.md) was a design mistake.
+Review of bare-metal and edge fleet complexity produced these rules:
 
-- The agent comes first. It must pull, check, apply and record on its own, with
-  no control plane.
-- The Othela control plane (`cmd/othela`) stays in the tree, but its development is frozen until Phase 3.
-  Rolling updates and other multi-node deployment strategies will be the control plane's
-  job.
-- Sources: the [design doctrine](docs/references/Software%20Design%20Doctrine%20Follow%20the%20Soviet's%20Weapons.md)
-  and the [roadmap](docs/references/Helvilette_revedict.md).
-- The previous backlog is archived verbatim in
-  [backlog_v0_othela_first.md](docs/references/plans/backlog_v0_othela_first.md).
-  A `(was x.y)` tag points to its section number.
+- **Use Portainer Edge as the reference model**, not Kubernetes and not pure `ansible-pull`.
+  Kubernetes provides the **reconciliation loop** that Ansible lacks, not a topology to copy.
+  A pure standalone agent fails Day-2 operations (fleet visibility, rollout gates, and group or repository changes without SSH).
+- **Keep the Othela control plane (`cmd/othela`) active.** In Phase 1.5 (before Public Beta), remove the `v0` code (`RegisterNode`, `fleetsync`, `types.Job`) and rebuild it as a thin HTTP API, CLI, and SQLite server. It stores only **Inventory**, **Assignment**, and **Status**, and does not clone Git.
+- **Keep the Othela Agent (`cmd/agent`) autonomous (MiG-21 fail-open).** Bootstrap once with `{serverURL, enrollToken}`, check in through one `POST /v1/checkin` endpoint, cache assignment, state, and `halt` on disk, and continue to run when the control plane is unreachable.
+- **Enforce two-layer trust.** The control plane manages identity, assignments, and brakes (`proceed`, `wait`, `halt`). To run `apply: auto` as root, the Git commit must pass signature verification (`allowedSigners` on the node).
+- **Verify essential complexity.** Every protocol and state-machine milestone must pass formal verification (such as TLA+ for sticky halt, server loss, and crash recovery), automated contract + systemd E2E + fault-injection tests, and real-VM tests.
+- Sources: the [roadmap](docs/references/Helvilette_revedict.md) and upcoming `HIP-0001` (the previous design doctrine was removed for rewrite).
+- The previous backlog is archived in [backlog_v0_othela_first.md](docs/references/plans/backlog_v0_othela_first.md). A `(was x.y)` tag points to its section number.
 
-Phase 0 is in progress; Phase 1 is the main target. Phase 3 opens only when a
-real team needs multi-node coordination.
+Phase 0 and Phase 1 finish the core agent safety path. Phase 1.5 delivers the thin Portainer-Edge control plane before Phase 2 (Public Beta).
 
 ---
 
@@ -74,7 +72,8 @@ moving on.
    `allowedSigners` to `configSettings`.
 6. Pinned Ansible and the compatibility matrix (#43 item 5). Needs a short
    design talk with the owner first: venv, tarball or image.
-7. Mark the Othela control plane as frozen in `cmd/othela` help text and package docs.
+7. ~~Mark the Othela control plane as frozen in `cmd/othela` help text and package docs.~~ Superseded by the Portainer Edge realignment (upcoming HIP-0001).
+8. Write and ratify `HIP-0001` (Portainer Edge model + 2-layer trust + 3-tier verification & TLA+ state invariants) before implementing Phase 1.5.
 
 ### Waiting on the owner
 
@@ -90,9 +89,8 @@ moving on.
 Exit: the agent runs one full cycle on its own (pull git, check, apply, write
 the record), with the control plane stopped.
 
-- [x] ADR-0008 "The agent stands alone; Othela is optional and frozen".
-- [ ] Mark the control plane as frozen in its package docs and in `cmd/othela/main.go`
-      help text. No new features land there until Phase 3.
+- [x] ADR-0008 "The agent stands alone; Othela is optional and frozen" (partially superseded by upcoming HIP-0001: control plane is no longer frozen).
+- [ ] Write `HIP-0001`: Portainer Edge model for Helvilette Othela (thin Inventory + Assignment + Status server, MiG-21 agent autonomy, 2-layer trust, formal TLA+ + 3-tier verification gates).
 - [ ] Fix the Law 0 violations in issue #43:
   - [x] Remove `RegisterNode`, `Poll` and `SendReport` from the agent's run
         path. The agent reads `helvilette.yml` from its own checkout.
@@ -301,6 +299,49 @@ The test suite is the permanent mud test. Each row is a required behaviour.
 
 ---
 
+## Phase 1.5: Thin Control Plane (Portainer Edge model, HIP-0001)
+
+Goal: provide Day-2 fleet visibility, group-to-repository assignment, rollout gates, and central halt without copying Kubernetes or breaking agent autonomy.
+
+### Formal and 3-Tier Verification (mandatory gate)
+
+- [ ] Write a TLA+ specification for the Agent and Control Plane state machine:
+      `checkin` fail-open operation, sticky `halt` on disk during server loss,
+      and crash (`kill -9`) recovery during apply.
+- [ ] PR gate: run unit tests, contract tests, and systemd E2E tests (`make e2e`).
+- [ ] Milestone gate: run fault-injection tests (stop control plane during rollout,
+      `kill -9` agent during apply, stop server after it sends `halt`).
+- [ ] Phase gate: test on 2 to 3 real VMs and operate only with `journalctl` and the CLI.
+
+### Control Plane (`cmd/othela`) — Remove `v0` and Rebuild Thin
+
+- [ ] Remove `v0` components from `cmd/othela`: blocking `RegisterNode` loop,
+      `fleetsync` and `--fleet-repo`, `go-git` on the server, `v1alpha1`
+      manifest loading, and imperative `types.Job` dispatch.
+- [ ] Implement one thin agent endpoint: `POST /v1/checkin`. The agent sends
+      `node_id`, `labels`, `current_sha`, `target_sha`, `last_run_summary`, and
+      `halt_state`. The server returns assigned `repoURL` and `branch` plus
+      `{proceed | wait | halt, reason}`.
+- [ ] Store **Inventory** (enrolled nodes, groups, labels, heartbeats),
+      **Assignment** (group-to-repository mapping, rollout gate), and **Status**
+      (latest run summaries) in SQLite. Expose them through the HTTP API and CLI
+      (`GET /v1/nodes`, `POST /v1/fleet/halt`, and group assignment commands).
+- [ ] Add one-time `{serverURL, enrollToken}` node enrollment so Day-2 changes
+      do not require SSH or Ansible.
+- [ ] Enforce two-layer trust: the control plane manages identity, assignments,
+      and brakes; `apply: auto` still requires valid Git commit signatures
+      (`allowedSigners` on the node).
+
+### Agent (`cmd/agent`) — Edge Autonomy
+
+- [ ] Add optional `controlPlaneURL` and enrollment credentials. Run
+      `POST /v1/checkin` with a short timeout, and fall back to the cached disk
+      assignment if the control plane is unreachable.
+- [ ] Write received `halt` state atomically to disk so a server crash never
+      removes a halt.
+
+---
+
 ## Phase 2: Public beta
 
 Goal: an operator who does not know the author installs, uses and fixes
@@ -327,10 +368,10 @@ finds Othela, installs it, and files an issue from their own environment.
 
 ---
 
-## Phase 3: Othela control plane (frozen until a real team needs it)
+## Phase 3: Advanced Fleet Coordination (extends Phase 1.5 control plane)
 
-Invariant: the control plane only reads the records agents write, and only writes to git.
-The agent has no "control plane mode". Remove the control plane and every agent keeps running.
+Built on top of the Phase 1.5 Portainer-Edge control plane once a real team needs multi-node orchestration beyond basic rollout gates and fleet halt.
+Invariant: agents keep running their cached verified state if the control plane goes down.
 
 Planned capabilities:
 
@@ -384,8 +425,8 @@ free. Only what a large organisation needs may be sold.
   `ansible-playbook`. (was 3.12)
 - No `.previewed` file and no TTL lease between preview and apply. Without an
   `apply` command there is nothing to bind. (was 3.11)
-- No agent behaviour that depends on the control plane being up. Resolved by ADR-0008 D1.
-  (was 3.9)
+- No agent startup or steady-state loop that blocks when the control plane is unreachable (MiG-21 fail-open autonomy; refined from ADR-0008 D1 by upcoming HIP-0001).
+- No Kubernetes topology cloning on the control plane (no `fleet-repo`, no `go-git` on server, no imperative `Job` dispatch).
 - No custom vault types in `helvilette.yml` (`exported`, `hashicorp_vault`).
   Ansible's own lookups do this. (was 4.6)
 - No cluster build or rebuild. That is Terraform and cloud-init.

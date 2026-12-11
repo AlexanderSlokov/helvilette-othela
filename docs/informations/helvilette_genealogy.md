@@ -10,7 +10,8 @@ Helvilette Othela (gọi tắt là **Othela**, để phân biệt với các pro
 mindmap
   root((Helvilette Othela))
     Architecture
-      Kubernetes
+      Portainer Edge
+      Kubernetes (Reconciliation Loop)
       Puppet
     Delivery Model
       ArgoCD / Flux
@@ -35,9 +36,22 @@ mindmap
 
 ---
 
-## 1. 🏛️ Kubernetes — Cha ruột (Architecture DNA: ~60%)
+## 0. 🚢 Portainer Edge — Chuẩn mực kiến trúc Edge (Architecture Reference)
 
-Kubernetes là ảnh hưởng **chi phối nhất**. Othela không chỉ "lấy cảm hứng" mà gần như **transpose toàn bộ kiến trúc K8s xuống tầng OS/systemd**.
+Sau khi tự phê bình sai lầm ở `ADR-0008` (cố đập bỏ control plane vì thấy bản sao Kubernetes ở `v0` quá cồng kềnh), Othela xác định **Portainer Edge** mới là chuẩn mực thực sự cho bài toán bare-metal/edge không có Kubernetes bên dưới:
+
+- **Bootstrap 1 lần (`{serverURL, enrollToken}`):** Từ Day-2 không cần mở lại SSH/Ansible để đổi group, gán repo hay tạm dừng máy.
+- **Server mỏng (Inventory + Assignment + Status):** Không clone Git, không cố làm lại `kube-apiserver`.
+- **Edge Agent tự sống (MiG-21):** Lưu cache assignment và `halt` xuống đĩa; mất Server vẫn tự đối soát theo commit đã kiểm chứng.
+- **Phòng thủ 2 lớp:** Server cầm assignment và phanh, nhưng quyền chạy root (`apply: auto`) vẫn bị khóa bởi chữ ký Git commit trên node.
+
+> **Verdict:** Portainer Edge chỉ ra đúng **độ phức tạp bản chất** của Othela. Độ phức tạp này không thể xóa bỏ bằng cách vứt control plane đi, mà phải làm chủ bằng kiểm chứng nghiêm ngặt (formal verification như TLA+ cho state machine, fault-injection E2E, và dogfooding VM thật).
+
+---
+
+## 1. 🏛️ Kubernetes — Vòng lặp đối soát & quy ước manifest
+
+> **Lưu ý hiệu chỉnh kiến trúc:** Othela **không** cố bắt chước toàn bộ topology của Kubernetes. Thứ quý giá nhất Kubernetes dạy cho Othela là **vòng lặp đối soát (reconciliation loop)** — thứ mà Ansible thực sự thiếu — cùng ngôn ngữ manifest quen thuộc, chứ không phải bê nguyên `kube-apiserver`/`etcd` sang bare-metal.
 
 ### 1.1 Control Plane ↔ Worker Pattern
 
@@ -335,6 +349,6 @@ Planned: `livenessProbe` / `readinessProbe` cho systemd services — một conce
 | **Go ecosystem** | ~5% | Cobra, Gorilla Mux, go-git, zerolog, go-systemd, Ginkgo |
 | **CNCF** | ~2% | License, governance, community standards |
 
-> **Kết luận**: Helvilette Othela (Othela) là con lai của **Kubernetes** (cha ruột, chi phối architecture) và **Puppet** (mẹ ruột, chi phối delivery model), được nuôi dưỡng bởi **ArgoCD/Flux** (bố nuôi GitOps), chạy trên lưng **Ansible** (bà ngoại execution), với ngoại hình giống **Helm** (cô ruột config), và vũ khí từ **Go ecosystem** (họ hàng bên nội).
+> **Kết luận (đã cập nhật theo định hướng Portainer Edge):** Othela lấy **Portainer Edge** làm chuẩn mực kiến trúc Server–Agent cho bare-metal/edge (Inventory + Assignment + Status + Agent tự sống), mượn từ **Kubernetes** **vòng lặp đối soát (reconciliation loop)** — thứ Ansible thực sự thiếu — và quy ước manifest, chạy trên lưng **Ansible** (execution), và bảo đảm độ tin cậy bằng kiểm chứng chính thức (TLA+) cùng bộ test fault-injection.
 >
 > Điều thú vị là: không có phần mềm nào trước đây **kết hợp tất cả các yếu tố này** ở tầng OS/systemd. K8s làm ở tầng container. Puppet làm ở tầng OS nhưng bằng DSL riêng. ArgoCD làm GitOps nhưng chỉ trong K8s. Othela lấy **điểm mạnh nhất** của từng "cha mẹ" và sinh ra ở một niche mà không ai chiếm: **GitOps pull-based Ansible delivery cho bare-metal/VM/edge**.
