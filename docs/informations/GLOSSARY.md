@@ -2,23 +2,23 @@
 
 ## Naughtian
 
-Naughtian is actually came from the naming of a character in my saga. 
-She is the goddess of "the end", "death", and titled with "God-mother of Destruction".
+Naughtian is the name of a character in the author's saga.
+She is the goddess of death and destruction.
 
 ## Helvilette
 
-Helvilette is the naming of a character in my saga, pronounced as 'hel-vih-let'.
-Helvilette is Naught's cat (litterally. I have a black cat named "Helvilette the First" too!).
-He is the god who control the cycle of life and death, a Psychopomp, usually take the shape of a black cat with blue eyes.
-His Agents is operating in all Realms, which made he had to oganize them in a living-k8s-alike system.
+Helvilette (pronounced `hel-vih-let`) is the name of a character in the author's saga, and also the name of the author's black cat.
+In the saga, Helvilette is a psychopomp who controls the cycle of life and death.
+His agents operate across all realms in a system similar to Kubernetes.
 
 ## Helvilette Othela (Othela)
 
-One of twelve long-term-operating Agents of Helvilette, acting as the API server for his living-k8s-alike system.
+Othela is one of twelve long-term agents of Helvilette in the saga.
 
 **Helvilette Othela** is the name of this repository (`https://github.com/AlexanderSlokov/helvilette-othela.git`).
-Use the short name **Othela** to distinguish this repository from other Helvilette projects.
+Use the short name **Othela** to separate this repository from other Helvilette projects.
 
-Inside this repository, the two components are:
-- **Othela Agent** (`cmd/agent`): the standalone node agent.
-- **Othela control plane** (`cmd/othela`): the optional control plane (frozen per ADR-0008), which originally included `helvilette-api-server`, `helvilette-exec-manager`, and `helvilette-controller-manager`.
+This repository contains two components that follow the **Portainer Edge** model (upcoming HIP-0001, which amends ADR-0008):
+
+- **Othela Agent (`cmd/agent`)**: The autonomous edge node agent. It bootstraps once with `{serverURL, enrollToken}`, checks in with the control plane, caches its assignment and run state on disk, pulls Git directly, and reconciles the node locally. It continues to operate when the control plane is unreachable.
+- **Othela control plane (`cmd/othela`)**: The thin management server (HTTP API, CLI, and SQLite). It stores **Inventory** (enrolled nodes and groups), **Assignment** (group-to-repository mappings and `proceed`/`wait`/`halt` directives), and **Status** (run reports). It does not clone Git repositories and does not copy Kubernetes topology.

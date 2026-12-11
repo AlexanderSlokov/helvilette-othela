@@ -39,11 +39,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+* **Architecture realignment: Portainer Edge model and formal verification
+  (upcoming HIP-0001, amending ADR-0008).** Removing and freezing the control
+  plane was a design mistake. A standalone agent alone lacks fleet visibility,
+  multi-node rollout gates, and Day-2 group and repository management.
+  Kubernetes provides the **reconciliation loop** that Ansible lacks, not a
+  topology to copy. Othela now follows the **Portainer Edge** model:
+  - Bootstrap each agent once with `{serverURL, enrollToken}`.
+  - Run a thin control plane (`cmd/othela`) that stores only **Inventory**,
+    **Assignment**, and **Status** in SQLite (no Git cloning, no `fleet-repo`,
+    and no imperative `Job` dispatch).
+  - Keep the Edge Agent (`cmd/agent`) autonomous with local disk cache, MiG-21
+    fail-open operation, sticky `halt` on disk, and two-layer trust (Git commit
+    signing required for `apply: auto`).
+  - Verify essential complexity with formal specifications (such as TLA+ for
+    state invariants), contract and systemd E2E fault-injection tests, and
+    real-VM tests.
+
 * **Repository renamed to Helvilette Othela (short name: Othela).** The
   repository URL is now `https://github.com/AlexanderSlokov/helvilette-othela.git`.
-  The short name **Othela** distinguishes this repository from other Helvilette
-  projects. Active documentation now refers to `cmd/othela` as the **Othela
-  control plane** (or **control plane**) and `cmd/agent` as the **Othela Agent**.
+  The short name **Othela** separates this repository from other Helvilette
+  projects. Active documentation refers to `cmd/othela` as the **Othela control
+  plane** (or **control plane**) and `cmd/agent` as the **Othela Agent**.
+
+### Removed
+
+* Removed `docs/references/Software Design Doctrine Follow the Soviet's Weapons.md`
+  and all links to it. The design doctrine will be rewritten for the Portainer
+  Edge model and verification-first workflow.
 
 * **The agent works alone: it pulls its own repository and never talks to
   the control plane** (#43, ADR-0008 D1). Breaking. The agent used to register with
