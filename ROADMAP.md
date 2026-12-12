@@ -11,7 +11,7 @@ Active architecture specification: [HIP-0001](docs/reference/hips/HIP-0001.md) (
 
 | Phase | Target Version | Capability | Source | Exit Gate |
 |---|---|---|---|---|
-| **Phase 0.5** | `v0.2.0-spec` *(Completed)* | Governance setup (`HIP-0001`, `ROADMAP.md`, `BACKLOG.md`, Diátaxis `docs/`) and formal verification of the Agent ↔ Control Plane state machine in `specs/` | [HIP-0001](docs/reference/hips/HIP-0001.md) | `edda check` verifies all distributed safety invariants (`84` + `328` states, 0 violations) |
+| **Phase 0.5** | `v0.2.0-spec` *(Completed)* | Governance setup (`HIP-0001`, `ROADMAP.md`, `BACKLOG.md`, Diátaxis `docs/`) and formal verification of the Agent ↔ Control Plane state machine in `specs/` | [HIP-0001](docs/reference/hips/HIP-0001.md) | `edda check` verifies all distributed safety invariants (`84` + `666` states across 3 nodes, 0 violations) |
 | **Phase 1** | `v0.3.0` | Standalone Agent safety core: `--check --diff` before apply, sticky local `halt` on disk, SSH commit signature check (`allowedSigners`), interrupted-run preservation, `<hostname>.yml` fallback, and pinned Ansible matrix | [ADR-0008](docs/reference/adrs/ADR-0008.md), [HIP-0001](docs/reference/hips/HIP-0001.md) | `make test`, `go test -race`, and systemd container E2E safety specs pass |
 | **Phase 1.5** | `v0.4.0` | Portainer-Edge thin Control Plane: remove `v0` `fleetsync` and `types.Job` dispatch; add SQLite Inventory, Assignment, and Status; add `POST /v1/enroll` and `POST /v1/checkin`; add local Unix socket operator CLI; add MiG-21 fail-open disk cache on Agent | [HIP-0001](docs/reference/hips/HIP-0001.md) | Tier 1 unit/contract tests + Tier 2 chaos E2E + Tier 3 owner validation on 2 to 3 real VMs |
 | **Phase 2** | `v1.0.0-beta.1` | Node introspection CLI (`status`, `plan`, `config`, `explain`, `footprint`, `logs`, `uninstall`), systemd health probes with opt-in remediation, structured run records v1, and complete Diátaxis tutorials/how-to/reference cards | [ADR-0008](docs/reference/adrs/ADR-0008.md), [HIP-0001](docs/reference/hips/HIP-0001.md) | An external operator installs, uses, and recovers Othela without author help |
@@ -24,7 +24,7 @@ Active architecture specification: [HIP-0001](docs/reference/hips/HIP-0001.md) (
 ### `v0.2.0-spec` — Phase 0.5: Formal Verification & Documentation Governance *(Completed)*
 
 1. **Ratify HIP-0001 and Diátaxis documentation structure:** Organized `docs/` into `tutorials/`, `how-to/`, `reference/`, and `explanation/`.
-2. **Formal state-machine verification ([specs/](specs/)):** Verified `othela_agent_safety.hcl` (`84` states) and `othela_edge_checkin.hcl` (`328` states) with `naughtian-edda` (TLC), surfacing and fixing canary fail-open and stale-lease reclamation edge cases before Phase 1.5 implementation.
+2. **Formal state-machine verification ([specs/](specs/)):** Verified `othela_agent_safety.hcl` (`84` states) and 3-node `othela_edge_checkin.hcl` (`666` states) with `naughtian-edda` (TLC), surfacing and fixing canary fail-open and stale-lease reclamation edge cases before Phase 1.5 implementation.
 
 ### `v0.3.0` — Phase 1: Agent Safety Core
 

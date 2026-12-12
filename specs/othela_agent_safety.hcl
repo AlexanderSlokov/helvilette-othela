@@ -1,148 +1,111 @@
 # Formal specification of the Othela Agent local safety lifecycle (HIP-0001).
-# Checked with Naughtian Edda (edda check specs/othela_agent_safety.hcl).
-#
-# Encodes boolean flags as 0 or 1 for Edda language version 0:
-# - disk_halt / unhalted: sticky halt file (<workspace>/halt.json)
-# - commit_signed / commit_unsigned: SSH commit signature verification status
-# - check_passed / check_pending: ansible-playbook --check --diff gate
-# - applying / not_applying: mutating apply execution in progress
-# - crash_unrecorded / crash_clear: kill -9 occurred during apply and awaits recovery
+# Checked with Naughtian Edda: edda check specs/othela_agent_safety.hcl
 
 state {
-  server_up        = 1
-  disk_halt        = 0
-  unhalted         = 1
-  commit_signed    = 0
-  commit_unsigned  = 1
-  check_passed     = 0
-  check_pending    = 1
-  applying         = 0
-  not_applying     = 1
-  crash_unrecorded = 0
-  crash_clear      = 1
-  commit_completed = 0
+  server_up        = true
+  disk_halt        = false
+  commit_signed    = false
+  check_passed     = false
+  phase            = "idle"
+  crash_unrecorded = false
+  commit_completed = false
   interrupted_log  = []
 }
 
 step "PushSignedCommit" {
-  when  = not_applying >= 1
+  when  = phase == "idle"
   after = {
-    commit_signed    = 1
-    commit_unsigned  = 0
-    check_passed     = 0
-    check_pending    = 1
-    commit_completed = 0
+    commit_signed    = true
+    check_passed     = false
+    commit_completed = false
   }
 }
 
 step "RogueServerOrPushUnsignedCommit" {
-  when  = not_applying >= 1
+  when  = phase == "idle"
   after = {
-    commit_signed    = 0
-    commit_unsigned  = 1
-    check_passed     = 0
-    check_pending    = 1
-    commit_completed = 0
+    commit_signed    = false
+    check_passed     = false
+    commit_completed = false
   }
 }
 
 step "ServerGoesOffline" {
-  when  = server_up >= 1
-  after = { server_up = 0 }
+  when  = server_up
+  after = { server_up = false }
 }
 
 step "ServerComesOnline" {
-  when  = server_up <= 0
-  after = { server_up = 1 }
+  when  = !server_up
+  after = { server_up = true }
 }
 
 step "WriteStickyHalt" {
-  when  = (unhalted + not_applying) >= 2
-  after = {
-    disk_halt = 1
-    unhalted  = 0
-  }
+  when  = !disk_halt && phase == "idle"
+  after = { disk_halt = true }
 }
 
 step "ResumeFromHalt" {
-  when  = (disk_halt + not_applying) >= 2
-  after = {
-    disk_halt = 0
-    unhalted  = 1
-  }
+  when  = disk_halt && phase == "idle"
+  after = { disk_halt = false }
 }
 
 step "RecoverInterruptedApply" {
-  when  = (crash_unrecorded + not_applying) >= 2
+  when  = crash_unrecorded && phase == "idle"
   after = {
     interrupted_log  = append(interrupted_log, "interrupted")
-    crash_unrecorded = 0
-    crash_clear      = 1
-    check_passed     = 0
-    check_pending    = 1
+    crash_unrecorded = false
+    check_passed     = false
   }
 }
 
 step "RunCheckPass" {
-  when  = (unhalted + crash_clear + commit_signed + check_pending + not_applying) >= 5
-  after = {
-    check_passed  = 1
-    check_pending = 0
-  }
+  when  = !disk_halt && !crash_unrecorded && commit_signed && !check_passed && phase == "idle"
+  after = { check_passed = true }
 }
 
 step "RunCheckFail" {
-  when  = (unhalted + crash_clear + check_pending + not_applying) >= 4
-  after = {
-    check_passed  = 0
-    check_pending = 1
-  }
+  when  = !disk_halt && !crash_unrecorded && !check_passed && phase == "idle"
+  after = { check_passed = false }
 }
 
 step "StartAutoApply" {
-  when  = (unhalted + crash_clear + commit_signed + check_passed + not_applying) >= 5
-  after = {
-    applying     = 1
-    not_applying = 0
-  }
+  when  = !disk_halt && !crash_unrecorded && commit_signed && check_passed && phase == "idle"
+  after = { phase = "applying" }
 }
 
 step "FinishAutoApply" {
-  when  = applying >= 1
+  when  = phase == "applying"
   after = {
-    applying         = 0
-    not_applying     = 1
-    commit_completed = 1
+    phase            = "idle"
+    commit_completed = true
   }
 }
 
 step "Kill9DuringApply" {
-  when  = applying >= 1
+  when  = phase == "applying"
   after = {
-    applying         = 0
-    not_applying     = 1
-    crash_unrecorded = 1
-    crash_clear      = 0
-    commit_completed = 0
-    check_passed     = 0
-    check_pending    = 1
+    phase            = "idle"
+    crash_unrecorded = true
+    commit_completed = false
+    check_passed     = false
   }
 }
 
 invariant "a halted agent does not apply playbooks" {
-  check = (disk_halt + applying) <= 1
+  check = !disk_halt || phase != "applying"
 }
 
 invariant "auto apply does not run before check passes" {
-  check = (applying + check_pending) <= 1
+  check = phase != "applying" || check_passed
 }
 
 invariant "auto apply does not run an unsigned commit" {
-  check = (applying + commit_unsigned) <= 1
+  check = phase != "applying" || commit_signed
 }
 
 invariant "an interrupted apply is recorded before a commit completes" {
-  check = (crash_unrecorded + commit_completed) <= 1
+  check = !crash_unrecorded || !commit_completed
 }
 
 constraint {

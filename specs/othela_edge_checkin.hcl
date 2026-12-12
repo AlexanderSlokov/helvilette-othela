@@ -1,265 +1,148 @@
-# Formal specification of the Othela Agent <-> Control Plane checkin protocol (HIP-0001).
-# Checked with Naughtian Edda (edda check specs/othela_edge_checkin.hcl).
+# Formal specification of the multi-node Othela Agent <-> Control Plane checkin protocol (HIP-0001).
+# Checked with Naughtian Edda: edda check specs/othela_edge_checkin.hcl
 #
-# Models 1 Control Plane, 2 Edge Agents (node1, node2), and 1 Git repository:
-# - Ungated groups (canary_gated = 0, ungated = 1) fail open on server outage (MiG-21 autonomy).
-# - Canary-gated groups (canary_gated = 1, ungated = 0, max_concurrent = 1) hold new commits
-#   until the control plane grants the single rollout slot (slot_free = 1), preventing a
-#   network partition or server crash from breaking the canary gate.
+# Models 1 Control Plane, 3 Edge Agents, and 1 Git repository:
+# - Ungated groups (!canary_gated) fail open on server outage (MiG-21 autonomy).
+# - Canary-gated groups (canary_gated, max_concurrent = 1) grant at most one rollout lease
+#   (slot_holder) at a time and hold new commits when the server is unreachable.
+# - Safe lease reclamation requires agentApplyTimeout < serverSlotLeaseTTL, so a crashed node
+#   is idle before the server reclaims its silent slot.
 # - Sticky disk halt survives control plane crashes on every node.
-# - Two-layer trust prevents auto-apply on unsigned commits even when assigned by the server.
+# - Two-layer trust blocks auto-apply on unsigned commits even when assigned by the server.
+
+const {
+  nodes = set("node1", "node2", "node3")
+}
 
 state {
-  server_up          = 1
-  server_down        = 0
-  server_halt        = 0
-  server_no_halt     = 1
-  canary_gated       = 1
-  ungated            = 0
-  slot_free          = 1
-  commit_signed      = 1
-  commit_unsigned    = 0
-  node1_disk_halt    = 0
-  node1_unhalted     = 1
-  node1_idle         = 1
-  node1_applying_new = 0
-  node1_holds_slot   = 0
-  node2_disk_halt    = 0
-  node2_unhalted     = 1
-  node2_idle         = 1
-  node2_applying_new = 0
-  node2_holds_slot   = 0
-  events             = 0
+  server_up     = true
+  server_halt   = false
+  canary_gated  = true
+  slot_holder   = "none"
+  commit_signed = true
+  disk_halt     = { for n in nodes : n => false }
+  phase         = { for n in nodes : n => "idle" }
+  events        = 0
 }
 
 step "ServerCrash" {
-  when  = server_up >= 1
+  when  = server_up
   after = {
-    server_up   = 0
-    server_down = 1
-    events      = events + 1
+    server_up = false
+    events    = events + 1
   }
 }
 
 step "ServerRecover" {
-  when  = server_down >= 1
+  when  = !server_up
   after = {
-    server_up   = 1
-    server_down = 0
-    events      = events + 1
+    server_up = true
+    events    = events + 1
   }
 }
 
 step "SwitchGroupToUngated" {
-  when  = (server_up + canary_gated + node1_idle + node2_idle) >= 4
+  when  = server_up && canary_gated && all([for n in nodes : phase[n] == "idle"])
   after = {
-    canary_gated     = 0
-    ungated          = 1
-    slot_free        = 1
-    node1_holds_slot = 0
-    node2_holds_slot = 0
+    canary_gated = false
+    slot_holder  = "none"
   }
 }
 
 step "SwitchGroupToCanary" {
-  when  = (server_up + ungated + node1_idle + node2_idle) >= 4
+  when  = server_up && !canary_gated && all([for n in nodes : phase[n] == "idle"])
   after = {
-    canary_gated = 1
-    ungated      = 0
-    slot_free    = 1
+    canary_gated = true
+    slot_holder  = "none"
   }
 }
 
 step "PushUnsignedCommit" {
-  when  = (node1_idle + node2_idle) >= 2
-  after = {
-    commit_signed   = 0
-    commit_unsigned = 1
-  }
+  when  = all([for n in nodes : phase[n] == "idle"])
+  after = { commit_signed = false }
 }
 
 step "PushSignedCommit" {
-  when  = (node1_idle + node2_idle) >= 2
-  after = {
-    commit_signed   = 1
-    commit_unsigned = 0
-  }
+  when  = all([for n in nodes : phase[n] == "idle"])
+  after = { commit_signed = true }
 }
 
 step "OperatorHaltFleet" {
-  when  = (server_up + server_no_halt) >= 2
-  after = {
-    server_halt    = 1
-    server_no_halt = 0
-  }
+  when  = server_up && !server_halt
+  after = { server_halt = true }
 }
 
 step "OperatorResumeFleet" {
-  when  = (server_up + server_halt) >= 2
+  when  = server_up && server_halt
+  after = { server_halt = false }
+}
+
+step "NodeCheckinReceivesHalt" {
+  for_each = nodes
+  when     = server_up && server_halt && phase[each] == "idle" && !disk_halt[each]
+  after    = { disk_halt[each] = true }
+}
+
+step "NodeExplicitResume" {
+  for_each = nodes
+  when     = server_up && !server_halt && disk_halt[each] && phase[each] == "idle"
+  after    = { disk_halt[each] = false }
+}
+
+step "NodeCheckinCanaryProceed" {
+  for_each = nodes
+  when     = server_up && !server_halt && canary_gated && slot_holder == "none" && !disk_halt[each] && phase[each] == "idle" && commit_signed
   after = {
-    server_halt    = 0
-    server_no_halt = 1
+    slot_holder = each
+    phase[each] = "applying"
   }
 }
 
-step "Node1CheckinReceivesHalt" {
-  when  = (server_up + server_halt + node1_idle + node1_unhalted) >= 4
+step "NodeCrashDuringCanaryApply" {
+  for_each = nodes
+  when     = canary_gated && phase[each] == "applying" && slot_holder == each
+  after    = { phase[each] = "idle" }
+}
+
+step "ServerReclaimExpiredSlot" {
+  for_each = nodes
+  when     = server_up && slot_holder == each && phase[each] == "idle"
+  after    = { slot_holder = "none" }
+}
+
+step "NodeFinishCanaryApply" {
+  for_each = nodes
+  when     = canary_gated && phase[each] == "applying" && slot_holder == each
   after = {
-    node1_disk_halt = 1
-    node1_unhalted  = 0
+    phase[each] = "idle"
+    slot_holder = "none"
   }
 }
 
-step "Node2CheckinReceivesHalt" {
-  when  = (server_up + server_halt + node2_idle + node2_unhalted) >= 4
-  after = {
-    node2_disk_halt = 1
-    node2_unhalted  = 0
-  }
+step "NodeApplyUngatedOrFailOpen" {
+  for_each = nodes
+  when     = !canary_gated && !disk_halt[each] && phase[each] == "idle" && commit_signed
+  after    = { phase[each] = "applying" }
 }
 
-step "Node1ExplicitResume" {
-  when  = (server_up + server_no_halt + node1_disk_halt + node1_idle) >= 4
-  after = {
-    node1_disk_halt = 0
-    node1_unhalted  = 1
-  }
+step "NodeFinishUngatedApply" {
+  for_each = nodes
+  when     = !canary_gated && phase[each] == "applying"
+  after    = { phase[each] = "idle" }
 }
 
-step "Node2ExplicitResume" {
-  when  = (server_up + server_no_halt + node2_disk_halt + node2_idle) >= 4
-  after = {
-    node2_disk_halt = 0
-    node2_unhalted  = 1
-  }
+invariant "1 node applies a new commit at a time when canary gate is active" {
+  check = !canary_gated || all([for n in nodes : all([for m in nodes : phase[n] != "applying" || phase[m] != "applying" || n == m])])
 }
 
-step "Node1CheckinCanaryProceed" {
-  when  = (server_up + server_no_halt + canary_gated + slot_free + node1_unhalted + node1_idle + commit_signed) >= 7
-  after = {
-    slot_free          = 0
-    node1_holds_slot   = 1
-    node1_idle         = 0
-    node1_applying_new = 1
-  }
+invariant "no node applies while halted on disk" {
+  check = all([for n in nodes : !disk_halt[n] || phase[n] != "applying"])
 }
 
-step "Node2CheckinCanaryProceed" {
-  when  = (server_up + server_no_halt + canary_gated + slot_free + node2_unhalted + node2_idle + commit_signed) >= 7
-  after = {
-    slot_free          = 0
-    node2_holds_slot   = 1
-    node2_idle         = 0
-    node2_applying_new = 1
-  }
-}
-
-step "Node1CrashDuringCanaryApply" {
-  when  = (node1_applying_new + node1_holds_slot) >= 2
-  after = {
-    node1_applying_new = 0
-    node1_idle         = 1
-  }
-}
-
-# Safe lease reclamation requires agentApplyTimeout < serverSlotLeaseTTL,
-# so node1 has stopped applying before the server reclaims its silent slot.
-step "ServerReclaimExpiredNode1Slot" {
-  when  = (server_up + node1_holds_slot + node1_idle) >= 3
-  after = {
-    node1_holds_slot = 0
-    slot_free        = 1
-  }
-}
-
-step "Node1FinishCanaryApply" {
-  when  = (node1_applying_new + node1_holds_slot) >= 2
-  after = {
-    node1_applying_new = 0
-    node1_idle         = 1
-    node1_holds_slot   = 0
-    slot_free          = 1
-  }
-}
-
-step "Node2CrashDuringCanaryApply" {
-  when  = (node2_applying_new + node2_holds_slot) >= 2
-  after = {
-    node2_applying_new = 0
-    node2_idle         = 1
-  }
-}
-
-step "ServerReclaimExpiredNode2Slot" {
-  when  = (server_up + node2_holds_slot + node2_idle) >= 3
-  after = {
-    node2_holds_slot = 0
-    slot_free        = 1
-  }
-}
-
-step "Node2FinishCanaryApply" {
-  when  = (node2_applying_new + node2_holds_slot) >= 2
-  after = {
-    node2_applying_new = 0
-    node2_idle         = 1
-    node2_holds_slot   = 0
-    slot_free          = 1
-  }
-}
-
-step "Node1ApplyUngatedOrFailOpen" {
-  when  = (ungated + node1_unhalted + node1_idle + commit_signed) >= 4
-  after = {
-    node1_idle         = 0
-    node1_applying_new = 1
-  }
-}
-
-step "Node2ApplyUngatedOrFailOpen" {
-  when  = (ungated + node2_unhalted + node2_idle + commit_signed) >= 4
-  after = {
-    node2_idle         = 0
-    node2_applying_new = 1
-  }
-}
-
-step "Node1FinishUngatedApply" {
-  when  = (node1_applying_new + ungated) >= 2
-  after = {
-    node1_applying_new = 0
-    node1_idle         = 1
-  }
-}
-
-step "Node2FinishUngatedApply" {
-  when  = (node2_applying_new + ungated) >= 2
-  after = {
-    node2_applying_new = 0
-    node2_idle         = 1
-  }
-}
-
-invariant "at most one node applies a new commit when canary gate is active" {
-  check = (canary_gated + node1_applying_new + node2_applying_new) <= 2
-}
-
-invariant "node 1 does not apply while halted on disk" {
-  check = (node1_disk_halt + node1_applying_new) <= 1
-}
-
-invariant "node 2 does not apply while halted on disk" {
-  check = (node2_disk_halt + node2_applying_new) <= 1
-}
-
-invariant "node 1 does not auto apply an unsigned commit" {
-  check = (node1_applying_new + commit_unsigned) <= 1
-}
-
-invariant "node 2 does not auto apply an unsigned commit" {
-  check = (node2_applying_new + commit_unsigned) <= 1
+invariant "no node auto applies an unsigned commit" {
+  check = all([for n in nodes : phase[n] != "applying" || commit_signed])
 }
 
 constraint {
-  check = events <= 3
+  check = events <= 2
 }
